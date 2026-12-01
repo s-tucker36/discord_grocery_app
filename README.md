@@ -1,34 +1,108 @@
 # grocery-sync
 
-A shared grocery list that stays in sync between one Discord channel and a mobile web app. See [SPEC.md](SPEC.md).
+[![CI](https://github.com/s-tucker36/discord_grocery_app/actions/workflows/ci.yml/badge.svg)](https://github.com/s-tucker36/discord_grocery_app/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Layout
+A shared grocery list that stays in sync between a Discord channel and a mobile web app.
 
-| Path | What |
+Type `2 milk 1 gal` in Discord or in the app and it appears in both places. Delete it in either place and it disappears from both. It's built for a household that already chats in Discord but wants a proper list on their phones at the store.
+
+## Features
+
+- **Natural input.** `2 lb chicken thighs`, `3 7up 2L`, `eggs 12 ct`. Quantities, sizes and units are pulled out of free text, and number-like names such as `2% milk` and `7up` are left alone.
+- **Paste a whole list.** A multi-line Discord message is split into one bot post per item, each of which can be removed on its own.
+- **Two-way sync.** Deleting a Discord message removes its item. Ticking an item in the app deletes its Discord message. Anyone can react 🗑️ to remove an item they can't delete themselves.
+- **Auto-categorized.** Items are grouped into aisles (Produce, Dairy, Bakery…), and you can change an item's category in the app.
+- **Catches up after downtime.** If the bot was offline, it reconciles adds and deletes from the channel history when it starts.
+- **Installable web app.** A mobile-first PWA with light and dark mode, Undo, and a read-only offline view. No build step.
+- **No login to manage.** Access and identity come from [Tailscale](https://tailscale.com/): only devices on your tailnet can reach the app, and items are attributed to the person's Tailscale name.
+
+## How it works
+
+```mermaid
+flowchart LR
+    D[Discord gateway] -- events --> B[bot<br/>discord.py]
+    P[Phone / PWA] -- HTTPS via tailscale serve --> A[api<br/>FastAPI]
+    B --> S[(SQLite<br/>WAL)]
+    A --> S
+    A -- REST, bot token --> DR[Discord API]
+```
+
+The bot and the API are separate processes that share one SQLite file and never talk to each other directly:
+
+- **Adding from the app.** The API posts the item to Discord itself, using the bot's token. When the bot sees that post come back through the gateway, it ignores it, because it never processes its own messages. That keeps the two processes from echoing each other without any coordination between them.
+- **Discord is the source of identity.** Every item is tied to exactly one Discord message, through a `UNIQUE` message id. Deleting either the message or the item removes the other.
+- **Message ids stay strings end to end.** Discord's ids are larger than JavaScript can represent exactly as numbers, so they're never converted.
+- **Messages are parsed in both directions.** The bot reposts items in a normalized form (`format_line`), and that text must parse back to the same item (`parse_line`). A property-based test (Hypothesis) checks that round trip.
+
+The full design, including the parsing rules, the API contract and the acceptance criteria, is in [SPEC.md](SPEC.md).
+
+## Tech stack
+
+| | |
 |---|---|
-| `grocery_sync/` | The shared package: `parser`, `categorize`, `db`, `discord_rest`, `bot`, `api` |
-| `web/` | Static PWA, served by the API at `/` |
-| `tests/` | Python tests, including `test_end_to_end.py` (bot + API + one SQLite file, fake Discord) |
-| `Dockerfile`, `compose.yaml`, `.env.example` | One image, two services (`bot`, `api`) |
+| Bot | Python 3.12, discord.py |
+| API | FastAPI, uvicorn, httpx (rate-limit-aware Discord REST client) |
+| Storage | SQLite in WAL mode, shared by both processes |
+| Web | Plain HTML, CSS and JS PWA with a service worker; no framework, no build |
+| Deploy | Docker Compose (one image, two services) + Tailscale Serve |
+| CI | GitHub Actions: unit, end-to-end and Docker tests on every PR |
 
-## Run
+## Running it
 
-1. In the Discord Developer Portal, enable the **Message Content** intent for the bot. In the channel, give it View Channel, Send Messages, Read Message History, Manage Messages and Add Reactions.
-2. `cp .env.example .env` and fill in `DISCORD_TOKEN` and `DISCORD_CHANNEL_ID`.
-3. `docker compose up -d`
-4. One time, on the host: `tailscale serve --bg --https=443 http://127.0.0.1:8000`
+You need Docker, a Discord server you manage, and Tailscale on the host.
 
-The app is then at `https://<host>.<tailnet>.ts.net`. The API listens on host localhost only, so it can't be reached from the LAN.
+1. **Create the bot** in the [Discord Developer Portal](https://discord.com/developers/applications):
+   - Enable the **Message Content** intent.
+   - Invite the bot to your server.
+   - In the grocery channel, give it View Channel, Send Messages, Read Message History, Manage Messages and Add Reactions.
+2. **Configure it:**
+   ```sh
+   cp .env.example .env   # then set DISCORD_TOKEN and DISCORD_CHANNEL_ID
+   ```
+3. **Start it:**
+   ```sh
+   docker compose up -d
+   ```
+4. **Publish it to your tailnet.** This is a one-time step on the host:
+   ```sh
+   tailscale serve --bg --https=443 http://127.0.0.1:8000
+   ```
 
-Backup while running: `docker compose exec api python -c "import sqlite3; sqlite3.connect('/data/grocery.db').backup(sqlite3.connect('/data/backup.db'))"`, then copy `/data/backup.db` out of the volume.
+The app is then at `https://<host>.<tailnet>.ts.net`. Open it on your phone and use "Add to Home Screen". The API only listens on the host's localhost, so it can't be reached from the LAN or the internet, only through Tailscale.
 
-## Test
+**Backups.** The list lives in the `grocery-data` volume. To copy it safely while the app is running:
+
+```sh
+docker compose exec api python -c "import sqlite3; sqlite3.connect('/data/grocery.db').backup(sqlite3.connect('/data/backup.db'))"
+```
+
+## Development
 
 ```sh
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -e '.[test]'
-.venv/bin/python -m pytest          # Docker smoke tests skip when Docker isn't installed
-(cd web && npm test)                # Node ≥ 20, no dependencies
+.venv/bin/python -m pytest      # Docker tests skip if Docker isn't running
+(cd web && npm test)            # Node ≥ 20, no dependencies
+```
+
+**What the tests cover:**
+- **Unit tests** for the parser, categorizer, database layer, Discord REST client, bot handlers and API.
+- **`tests/test_end_to_end.py`** runs the real bot and the real API against one SQLite file, with a simulated Discord in between. It covers posting, multi-line reposts, deletes in both directions, 🗑️ reactions, outages, Undo, and catching up after a restart.
+- **`tests/test_docker.py`** builds the image, checks the compose file, and checks that the API is healthy on a fresh volume.
+
+To preview the web app with no Discord or database, run `node web/tools/mock-api.mjs` and open http://127.0.0.1:8000.
+
+```text
+grocery_sync/
+  parser.py        parse_line / format_line
+  categorize.py    keyword → category
+  db.py            the only module that runs SQL
+  discord_rest.py  Discord REST client used by the API
+  bot.py           python -m grocery_sync.bot
+  api.py           FastAPI app; also serves web/
+web/               the PWA
+tests/             unit, end-to-end and Docker tests
 ```
 
 ## License
