@@ -66,7 +66,8 @@ def test_insert_get_roundtrip(conn):
                           category="Dairy", discord_message_id="1312345678901234567",
                           added_by="Sam")
     assert set(item) == {"id", "name", "quantity", "size", "category",
-                         "discord_message_id", "added_by", "created_at"}
+                         "discord_message_id", "added_by", "created_at", "store"}
+    assert item["store"] is None
     assert isinstance(item["id"], int)
     assert CREATED_AT_RE.match(item["created_at"])
     assert item["discord_message_id"] == "1312345678901234567"
@@ -215,3 +216,233 @@ def test_write_visible_on_second_connection(db_path, conn):
         assert db.get_item(conn, item["id"]) is None
     finally:
         other.close()
+
+
+
+# =========================================================================
+# v2: stores and remembered preferences (SPEC §11)
+# =========================================================================
+
+import threading  # noqa: E402
+
+V1_SCHEMA = db.SCHEMA  # v1 had exactly this schema and user_version 0
+
+
+def make_v1_db(path):
+    """A database as v1 left it: items table only, user_version 0."""
+    c = sqlite3.connect(path)
+    c.executescript(V1_SCHEMA)
+    c.execute("INSERT INTO items (name, quantity, category, discord_message_id, added_by) "
+              "VALUES ('milk', 2, 'Dairy', '111', 'Sam')")
+    c.commit()
+    c.close()
+
+
+# --- §11.6 migration ----------------------------------------------------------
+
+def test_fresh_database_is_v2(conn):
+    assert db.schema_version(conn) == db.SCHEMA_VERSION == 2
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"items", "stores", "item_preferences"} <= tables
+
+
+def test_v1_database_upgrades_in_place(tmp_path):
+    path = str(tmp_path / "v1.db")
+    make_v1_db(path)
+    c = db.connect(path)
+    assert db.schema_version(c) == 0
+    db.init_schema(c)
+    assert db.schema_version(c) == 2
+    [item] = db.list_items(c)
+    assert (item["name"], item["quantity"], item["category"], item["store"]) == ("milk", 2, "Dairy", None)
+    db.init_schema(c)  # idempotent
+    assert db.schema_version(c) == 2
+    c.close()
+
+
+def test_concurrent_startup_migrates_exactly_once(tmp_path):
+    # The bot and the API both run init_schema at startup (§11.6).
+    path = str(tmp_path / "v1.db")
+    make_v1_db(path)
+    errors, barrier = [], threading.Barrier(4, timeout=10)  # fail, don't hang
+
+    def start():
+        try:
+            c = db.connect(path)
+            barrier.wait()
+            db.init_schema(c)
+            c.close()
+        except Exception as exc:  # pragma: no cover - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=start) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    c = db.connect(path)
+    assert db.schema_version(c) == 2
+    cols = [r["name"] for r in c.execute("PRAGMA table_info(items)")]
+    assert cols.count("store_id") == 1
+    assert len(db.list_items(c)) == 1
+    c.close()
+
+
+# --- §11.3 name key -----------------------------------------------------------
+
+@pytest.mark.parametrize("name, key", [
+    ("Bananas", "banana"), ("banana", "banana"), ("Paper Towels", "paper towel"),
+    ("Glass", "glass"), ("2% Milk", "2% milk"), ("  Paper   towels ", "paper towel"),
+    ("s", "s"), ("tomatoes", "tomatoe"), ("tomato", "tomato"),
+])
+def test_name_key(name, key):
+    assert db.name_key(name) == key
+
+
+# --- stores -------------------------------------------------------------------
+
+def test_store_crud_and_alphabetical_order(conn):
+    costco = db.create_store(conn, "  Costco ")
+    aldi = db.create_store(conn, "aldi")
+    assert costco == {"id": costco["id"], "name": "Costco", "item_count": 0}
+    assert [s["name"] for s in db.list_stores(conn)] == ["aldi", "Costco"]
+    assert db.rename_store(conn, aldi["id"], "ALDI")["name"] == "ALDI"
+    assert db.rename_store(conn, 999, "x") is None
+    assert db.delete_store(conn, costco["id"]) is True
+    assert db.delete_store(conn, costco["id"]) is False
+    assert [s["name"] for s in db.list_stores(conn)] == ["ALDI"]
+
+
+def test_store_names_are_case_insensitively_unique(conn):
+    db.create_store(conn, "Costco")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.create_store(conn, "COSTCO")
+    other = db.create_store(conn, "Aldi")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.rename_store(conn, other["id"], "costco")
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "x" * 41])
+def test_store_name_validation(conn, bad):
+    with pytest.raises(ValueError):
+        db.create_store(conn, bad)
+
+
+def test_item_count(conn):
+    s = db.create_store(conn, "Costco")
+    a = add(conn, mid="1")
+    add(conn, mid="2")
+    db.update_item(conn, a["id"], store_id=s["id"])
+    assert db.get_store(conn, s["id"])["item_count"] == 1
+
+
+# --- update_item --------------------------------------------------------------
+
+def test_update_item_store_and_category(conn):
+    s = db.create_store(conn, "Costco")
+    item = add(conn, mid="1")
+    updated = db.update_item(conn, item["id"], store_id=s["id"], category="Dairy")
+    assert updated["store"] == {"id": s["id"], "name": "Costco"}
+    assert updated["category"] == "Dairy"
+    assert db.update_item(conn, item["id"], store_id=None)["store"] is None
+    assert db.update_item(conn, item["id"], category="Bakery")["category"] == "Bakery"
+
+
+def test_update_item_validation(conn):
+    item = add(conn, mid="1")
+    with pytest.raises(ValueError):
+        db.update_item(conn, item["id"], store_id=999)
+    with pytest.raises(ValueError):
+        db.update_item(conn, item["id"], category="Candy")
+    with pytest.raises(ValueError):
+        db.update_item(conn, item["id"])
+    assert db.update_item(conn, 999, category="Dairy") is None
+
+
+def test_store_name_shows_on_items_and_follows_renames(conn):
+    s = db.create_store(conn, "Costco")
+    item = add(conn, mid="1")
+    db.update_item(conn, item["id"], store_id=s["id"])
+    db.rename_store(conn, s["id"], "Costco Wholesale")
+    assert db.get_item(conn, item["id"])["store"]["name"] == "Costco Wholesale"
+    assert db.list_items(conn)[0]["store"]["name"] == "Costco Wholesale"
+    assert db.get_item_by_message_id(conn, "1")["store"]["name"] == "Costco Wholesale"
+
+
+# --- §11.4 remembered choices -------------------------------------------------
+
+def parsed(name, quantity=1, size=None):
+    return {"name": name, "quantity": quantity, "size": size}
+
+
+def test_create_item_without_memory_uses_categorize(conn):
+    item = db.create_item(conn, parsed("Bananas"), discord_message_id="1", added_by="Sam")
+    assert item["category"] == "Produce"
+    assert item["store"] is None
+
+
+def test_create_item_applies_remembered_store_and_category(conn):
+    s = db.create_store(conn, "Costco")
+    db.remember(conn, "bananas", updated_by="Sam", store_id=s["id"], category="Snacks")
+    item = db.create_item(conn, parsed("Banana", 3, "2 lb"), discord_message_id="1", added_by="Alex")
+    assert (item["category"], item["store"]["name"]) == ("Snacks", "Costco")
+    assert (item["quantity"], item["size"], item["added_by"]) == (3, "2 lb", "Alex")
+
+
+def test_remember_updates_only_given_fields(conn):
+    s = db.create_store(conn, "Costco")
+    db.remember(conn, "Gloves", updated_by="Sam", category="Household")
+    db.remember(conn, "gloves", updated_by="Alex", store_id=s["id"])
+    assert db.get_preference(conn, "GLOVES") == {"store_id": s["id"], "category": "Household"}
+    db.remember(conn, "gloves", updated_by="Alex", store_id=None)
+    assert db.get_preference(conn, "gloves") == {"store_id": None, "category": "Household"}
+    db.remember(conn, "gloves", updated_by="Alex")  # nothing given: no-op
+    item = db.create_item(conn, parsed("gloves"), discord_message_id="1", added_by="Sam")
+    assert (item["category"], item["store"]) == ("Household", None)
+
+
+def test_remembered_store_only_keeps_categorize(conn):
+    s = db.create_store(conn, "Aldi")
+    db.remember(conn, "milk", updated_by="Sam", store_id=s["id"])
+    item = db.create_item(conn, parsed("Milk"), discord_message_id="1", added_by="Sam")
+    assert (item["category"], item["store"]["name"]) == ("Dairy", "Aldi")
+
+
+def test_deleting_a_store_falls_back_to_any_store(conn):
+    s = db.create_store(conn, "Costco")
+    db.remember(conn, "milk", updated_by="Sam", store_id=s["id"], category="Dairy")
+    item = db.create_item(conn, parsed("milk"), discord_message_id="1", added_by="Sam")
+    assert item["store"]["name"] == "Costco"
+    db.delete_store(conn, s["id"])
+    assert db.get_item(conn, item["id"])["store"] is None
+    assert db.get_preference(conn, "milk") == {"store_id": None, "category": "Dairy"}
+    assert db.create_item(conn, parsed("milk"), discord_message_id="2", added_by="Sam")["store"] is None
+
+
+
+def test_simultaneous_connects_to_a_new_database(tmp_path):
+    # Regression: two processes opening a database that isn't in WAL mode yet
+    # used to fail with "database is locked" (seen in ~1 of 10 runs of the
+    # migration test above). Repeat to make a race likely.
+    for attempt in range(30):
+        path = str(tmp_path / f"new-{attempt}.db")
+        sqlite3.connect(path).execute("CREATE TABLE t (x)").connection.close()  # rollback-journal db
+        errors, barrier = [], threading.Barrier(6, timeout=10)
+
+        def open_it():
+            try:
+                barrier.wait()
+                db.connect(path).close()
+            except Exception as exc:  # pragma: no cover - reported below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=open_it) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == [], f"attempt {attempt}: {errors}"
+        c = sqlite3.connect(path)
+        assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        c.close()

@@ -1,4 +1,4 @@
-"""HTTP API (SPEC §5). Serves /api/* and the static PWA from web/.
+"""HTTP API (SPEC §5, §11.5). Serves /api/* and the static PWA from web/.
 
 Run with: uvicorn grocery_sync.api:app --host 0.0.0.0 --port 8000
 
@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from email.header import decode_header, make_header
@@ -115,6 +116,7 @@ def to_item(row: Any) -> dict[str, Any]:
         "discord_message_id": None if mid is None else str(mid),
         "added_by": r["added_by"],
         "created_at": r["created_at"],
+        "store": r.get("store"),
     }
 
 
@@ -161,8 +163,16 @@ class CreateItems(BaseModel):
 
 
 class PatchItem(BaseModel):
-    model_config = ConfigDict(strict=True)
-    category: str
+    """Either or both fields. ``store_id: null`` means Any store (§11.5)."""
+
+    model_config = ConfigDict(strict=True)  # other fields are ignored, as in v1
+    category: str | None = None
+    store_id: int | None = None
+
+
+class StoreBody(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    name: str
 
 
 # --------------------------------------------------------------------------
@@ -312,7 +322,6 @@ def create_items(body: CreateItems, request: Request, conn: Any = Depends(get_co
 
     created: list[dict[str, Any]] = []
     for item in parsed:
-        category = categorize_mod.categorize(item["name"])
         content = f"{parser.format_line(item)}\n-# added by {name} via app"
         try:
             message_id = discord_rest.post_message(content)
@@ -320,15 +329,8 @@ def create_items(body: CreateItems, request: Request, conn: Any = Depends(get_co
             log.error("Posting item to Discord failed: %s", exc)
             raise ApiError(502, "discord_unavailable", str(exc), items=created) from exc
         try:
-            row = db.insert_item(
-                conn,
-                name=item["name"],
-                quantity=item["quantity"],
-                size=item["size"],
-                category=category,
-                added_by=name,
-                discord_message_id=message_id,
-            )
+            # Remembered store and category first, then categorize() (§11.4).
+            row = db.create_item(conn, item, discord_message_id=message_id, added_by=name)
         except Exception as exc:
             log.exception("Inserting item failed after posting Discord message %s", message_id)
             try:
@@ -342,13 +344,28 @@ def create_items(body: CreateItems, request: Request, conn: Any = Depends(get_co
 
 
 @app.patch("/api/items/{item_id}")
-def patch_item(item_id: int, body: PatchItem, conn: Any = Depends(get_conn)) -> dict[str, Any]:
-    _get_or_404(conn, item_id)
-    if body.category not in categorize_mod.CATEGORIES:
-        raise ApiError(422, "validation_error", f"Unknown category {body.category!r}.")
-    row = db.update_category(conn, item_id, body.category)
+def patch_item(
+    item_id: int, body: PatchItem, request: Request, conn: Any = Depends(get_conn)
+) -> dict[str, Any]:
+    item = _get_or_404(conn, item_id)
+    given = body.model_fields_set
+    if not given:
+        raise ApiError(422, "validation_error", "Give a category and/or a store_id.")
+    changes: dict[str, Any] = {}
+    if "category" in given:
+        if body.category not in categorize_mod.CATEGORIES:
+            raise ApiError(422, "validation_error", f"Unknown category {body.category!r}.")
+        changes["category"] = body.category
+    if "store_id" in given:
+        if body.store_id is not None and db.get_store(conn, body.store_id) is None:
+            raise ApiError(422, "validation_error", f"Store {body.store_id} does not exist.")
+        changes["store_id"] = body.store_id
+    row = db.update_item(conn, item_id, **changes)
     if row is None:
         raise ApiError(404, "not_found", f"Item {item_id} does not exist.")
+    # A choice made by hand is remembered for this item name (§11.4).
+    name, _source = requester(request)
+    db.remember(conn, item["name"], updated_by=name, **changes)
     return to_item(row)
 
 
@@ -363,6 +380,57 @@ def delete_item(item_id: int, conn: Any = Depends(get_conn)) -> Response:
             log.error("Deleting Discord message %s failed: %s", message_id, exc)
             raise ApiError(502, "discord_unavailable", str(exc)) from exc
     db.delete_item(conn, item_id)
+    return Response(status_code=204)
+
+
+# -- stores (§11.5) ----------------------------------------------------------
+
+
+def _store_or_404(conn: Any, store_id: int) -> dict[str, Any]:
+    store = db.get_store(conn, store_id)
+    if store is None:
+        raise ApiError(404, "not_found", f"Store {store_id} does not exist.")
+    return dict(store)
+
+
+def _clean_store_name(raw: str) -> str:
+    try:
+        return db.normalize_store_name(raw)
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+
+
+@app.get("/api/stores")
+def list_stores(conn: Any = Depends(get_conn)) -> dict[str, Any]:
+    return {"stores": [dict(s) for s in db.list_stores(conn)]}
+
+
+@app.post("/api/stores", status_code=201)
+def create_store(body: StoreBody, conn: Any = Depends(get_conn)) -> dict[str, Any]:
+    name = _clean_store_name(body.name)
+    try:
+        return dict(db.create_store(conn, name))
+    except sqlite3.IntegrityError as exc:
+        raise ApiError(409, "conflict", f"A store named {name!r} already exists.") from exc
+
+
+@app.patch("/api/stores/{store_id}")
+def rename_store(store_id: int, body: StoreBody, conn: Any = Depends(get_conn)) -> dict[str, Any]:
+    _store_or_404(conn, store_id)
+    name = _clean_store_name(body.name)
+    try:
+        store = db.rename_store(conn, store_id, name)
+    except sqlite3.IntegrityError as exc:
+        raise ApiError(409, "conflict", f"A store named {name!r} already exists.") from exc
+    if store is None:
+        raise ApiError(404, "not_found", f"Store {store_id} does not exist.")
+    return dict(store)
+
+
+@app.delete("/api/stores/{store_id}", status_code=204)
+def delete_store(store_id: int, conn: Any = Depends(get_conn)) -> Response:
+    if not db.delete_store(conn, store_id):
+        raise ApiError(404, "not_found", f"Store {store_id} does not exist.")
     return Response(status_code=204)
 
 

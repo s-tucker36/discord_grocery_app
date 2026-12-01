@@ -1,95 +1,70 @@
-"""Tests for grocery_sync.api (SPEC §5). Discord REST and the database are faked.
-
-The database is always replaced with an in-memory fake that implements the
-grocery_sync.db interface the API relies on, so these tests don't depend on
-db.py's SQL. The real parser and categorizer are used.
+"""Tests for grocery_sync.api (SPEC §5, §11.5). Discord REST is faked; the
+database is the real grocery_sync.db on a temp file, with failure switches.
+The real parser and categorizer are used.
 """
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
 
-from grocery_sync import api, discord_rest
+from grocery_sync import api, db, discord_rest
 from grocery_sync.categorize import CATEGORIES
 
 
 # -- fakes -------------------------------------------------------------------
 
 
-class FakeConn:
-    def __init__(self, store):
-        self.store = store
-        self.closed = False
+def _is_closed(conn) -> bool:
+    try:
+        conn.execute("SELECT 1")
+    except sqlite3.ProgrammingError:
+        return True
+    return False
 
-    def close(self):
-        self.closed = True
 
+class TestDB:
+    """The real grocery_sync.db on a temp file, with failure switches for tests."""
 
-class FakeDB:
-    """In-memory implementation of the grocery_sync.db functions the API calls."""
+    __test__ = False  # not a pytest test class
 
-    def __init__(self):
-        self.rows: dict[int, dict] = {}
-        self.next_id = 1
-        self.clock = datetime(2026, 11, 30, 17, 0, 0, tzinfo=timezone.utc)
+    def __init__(self, path):
+        self.path = path
         self.fail_connect = False
         self.fail_insert = False
-        self.schema_initialized = False
-        self.connections: list[FakeConn] = []
+        self.connections: list[sqlite3.Connection] = []
 
-    # interface
-    def connect(self, path):
-        if self.fail_connect:
-            raise RuntimeError("disk on fire")
-        conn = FakeConn(self)
-        self.connections.append(conn)
-        return conn
+    def _open(self):
+        c = _real_connect(self.path)
+        c.row_factory = sqlite3.Row
+        return c
 
-    def init_schema(self, conn):
-        self.schema_initialized = True
+    @property
+    def schema_initialized(self) -> bool:
+        c = self._open()
+        try:
+            return db.schema_version(c) == db.SCHEMA_VERSION
+        finally:
+            c.close()
 
-    def ping(self, conn):
-        return None
+    @property
+    def rows(self) -> dict[int, dict]:
+        c = self._open()
+        try:
+            return {it["id"]: it for it in db.list_items(c)}
+        finally:
+            c.close()
 
-    def list_items(self, conn):
-        return [dict(r) for r in self.rows.values()]
+    def all_closed(self) -> bool:
+        return all(_is_closed(c) for c in self.connections)
 
-    def get_item(self, conn, item_id):
-        row = self.rows.get(item_id)
-        return dict(row) if row else None
 
-    def insert_item(self, conn, *, name, quantity, size, category, added_by, discord_message_id):
-        if self.fail_insert:
-            raise RuntimeError("insert failed")
-        if any(r["discord_message_id"] == discord_message_id for r in self.rows.values()):
-            raise RuntimeError("UNIQUE constraint failed")
-        self.clock += timedelta(milliseconds=1)
-        row = {
-            "id": self.next_id,
-            "name": name,
-            "quantity": quantity,
-            "size": size,
-            "category": category,
-            "discord_message_id": discord_message_id,
-            "added_by": added_by,
-            "created_at": self.clock.strftime("%Y-%m-%dT%H:%M:%S.") + f"{self.clock.microsecond // 1000:03d}Z",
-        }
-        self.rows[self.next_id] = row
-        self.next_id += 1
-        return dict(row)
-
-    def update_category(self, conn, item_id, category):
-        if item_id not in self.rows:
-            return None
-        self.rows[item_id]["category"] = category
-        return dict(self.rows[item_id])
-
-    def delete_item(self, conn, item_id):
-        return self.rows.pop(item_id, None) is not None
+_real_connect = db.connect
+_real_create_item = db.create_item
 
 
 class FakeDiscord:
@@ -121,12 +96,24 @@ class FakeDiscord:
 
 
 @pytest.fixture
-def fake_db(monkeypatch):
-    fake = FakeDB()
-    for fn in ("connect", "init_schema", "ping", "list_items", "get_item", "insert_item",
-               "update_category", "delete_item"):
-        monkeypatch.setattr(api.db, fn, getattr(fake, fn))
-    return fake
+def fake_db(tmp_path, monkeypatch):
+    t = TestDB(str(tmp_path / "grocery.db"))
+
+    def connect(path=None):
+        if t.fail_connect:
+            raise RuntimeError("disk on fire")
+        c = _real_connect(t.path)
+        t.connections.append(c)
+        return c
+
+    def create_item(*args, **kwargs):
+        if t.fail_insert:
+            raise RuntimeError("insert failed")
+        return _real_create_item(*args, **kwargs)
+
+    monkeypatch.setattr(api.db, "connect", connect)
+    monkeypatch.setattr(api.db, "create_item", create_item)
+    return t
 
 
 @pytest.fixture
@@ -169,7 +156,7 @@ def test_startup_initializes_schema(client, fake_db):
 def test_connections_are_closed(client, fake_db):
     client.get("/api/items")
     add(client, "milk")
-    assert fake_db.connections and all(c.closed for c in fake_db.connections)
+    assert fake_db.connections and fake_db.all_closed()
 
 
 def test_health_ok(client):
@@ -252,7 +239,8 @@ def test_post_single_item(client, discord, fake_db):
     assert isinstance(item["discord_message_id"], str)
     assert content == "2 milk\n-# added by Sam via app"
     assert set(item) == {"id", "name", "quantity", "size", "category", "discord_message_id",
-                         "added_by", "created_at"}
+                         "added_by", "created_at", "store"}
+    assert item["store"] is None
 
 
 def test_post_multiline_with_skipped_and_blanks(client, discord):
@@ -468,3 +456,112 @@ def test_no_cors_headers(client):
     r = client.options("/api/items", headers={"Origin": "https://evil.example",
                                                "Access-Control-Request-Method": "DELETE"})
     assert "access-control-allow-origin" not in {k.lower() for k in r.headers}
+
+
+
+# -- v2: stores and remembered preferences (§11.5) ---------------------------
+
+
+def store(client, name):
+    r = client.post("/api/stores", json={"name": name})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_stores_crud(client):
+    assert client.get("/api/stores").json() == {"stores": []}
+    costco = store(client, "  Costco  ")
+    assert costco == {"id": costco["id"], "name": "Costco", "item_count": 0}
+    store(client, "aldi")
+    assert [s["name"] for s in client.get("/api/stores").json()["stores"]] == ["aldi", "Costco"]
+    r = client.patch(f"/api/stores/{costco['id']}", json={"name": "Costco Wholesale"})
+    assert r.status_code == 200 and r.json()["name"] == "Costco Wholesale"
+    assert client.delete(f"/api/stores/{costco['id']}").status_code == 204
+    assert [s["name"] for s in client.get("/api/stores").json()["stores"]] == ["aldi"]
+
+
+def test_store_errors(client):
+    s = store(client, "Costco")
+    assert_error(client.post("/api/stores", json={"name": "COSTCO"}), 409, "conflict")
+    assert_error(client.post("/api/stores", json={"name": "   "}), 422, "validation_error")
+    assert_error(client.post("/api/stores", json={"name": "x" * 41}), 422, "validation_error")
+    assert_error(client.post("/api/stores", json={}), 422, "validation_error")
+    assert_error(client.post("/api/stores", content=b'{"name":"A"}'), 415, "unsupported_media_type")
+    other = store(client, "Aldi")
+    assert_error(client.patch(f"/api/stores/{other['id']}", json={"name": "costco"}), 409, "conflict")
+    assert_error(client.patch("/api/stores/999", json={"name": "x"}), 404, "not_found")
+    assert_error(client.delete("/api/stores/999"), 404, "not_found")
+    assert client.get("/api/stores").json()["stores"][1]["id"] == s["id"]
+
+
+def test_patch_item_store(client):
+    s = store(client, "Costco")
+    item = add(client, "milk").json()["items"][0]
+    r = client.patch(f"/api/items/{item['id']}", json={"store_id": s["id"]})
+    assert r.status_code == 200
+    assert r.json()["store"] == {"id": s["id"], "name": "Costco"}
+    assert r.json()["category"] == "Dairy"  # unchanged
+    r = client.patch(f"/api/items/{item['id']}", json={"store_id": None})
+    assert r.json()["store"] is None
+    assert client.get("/api/stores").json()["stores"][0]["item_count"] == 0
+
+
+def test_patch_item_store_and_category_together(client):
+    s = store(client, "Costco")
+    item = add(client, "gloves").json()["items"][0]
+    r = client.patch(f"/api/items/{item['id']}", json={"store_id": s["id"], "category": "Household"})
+    assert (r.json()["store"]["name"], r.json()["category"]) == ("Costco", "Household")
+
+
+def test_patch_item_errors(client):
+    item = add(client, "milk").json()["items"][0]
+    assert_error(client.patch(f"/api/items/{item['id']}", json={}), 422, "validation_error")
+    assert_error(client.patch(f"/api/items/{item['id']}", json={"store_id": 999}), 422, "validation_error")
+    assert_error(client.patch(f"/api/items/{item['id']}", json={"store_id": "3"}), 422, "validation_error")
+    assert_error(client.patch(f"/api/items/{item['id']}", json={"category": None}), 422, "validation_error")
+    assert_error(client.patch("/api/items/999", json={"store_id": None}), 404, "not_found")
+
+
+def test_manual_choices_are_remembered_for_new_items(client, discord):
+    s = store(client, "Costco")
+    item = add(client, "Bananas").json()["items"][0]
+    assert item["category"] == "Produce" and item["store"] is None
+    client.patch(f"/api/items/{item['id']}", json={"store_id": s["id"], "category": "Snacks"})
+    client.delete(f"/api/items/{item['id']}")
+
+    again = add(client, "2 banana").json()["items"][0]
+    assert (again["store"]["name"], again["category"], again["quantity"]) == ("Costco", "Snacks", 2)
+    # Bot posts don't mention stores (§11.1).
+    assert discord.posted[-1][1] == "2 banana\n-# added by app via app"
+    # A different item is unaffected.
+    assert add(client, "apples").json()["items"][0]["store"] is None
+
+
+def test_remembered_by_is_the_requester(client, fake_db):
+    s = store(client, "Costco")
+    item = add(client, "milk").json()["items"][0]
+    client.patch(f"/api/items/{item['id']}", json={"store_id": s["id"]},
+                 headers={"Tailscale-User-Name": "Alex"})
+    c = sqlite3.connect(fake_db.path)
+    assert c.execute("SELECT updated_by FROM item_preferences").fetchone() == ("Alex",)
+    c.close()
+
+
+def test_store_rename_changes_items_etag(client):
+    s = store(client, "Costco")
+    item = add(client, "milk").json()["items"][0]
+    client.patch(f"/api/items/{item['id']}", json={"store_id": s["id"]})
+    etag = client.get("/api/items").headers["ETag"]
+    client.patch(f"/api/stores/{s['id']}", json={"name": "Aldi"})
+    r = client.get("/api/items", headers={"If-None-Match": etag})
+    assert r.status_code == 200
+    assert r.json()["items"][0]["store"]["name"] == "Aldi"
+
+
+def test_deleting_store_moves_items_to_any_store(client):
+    s = store(client, "Costco")
+    item = add(client, "milk").json()["items"][0]
+    client.patch(f"/api/items/{item['id']}", json={"store_id": s["id"]})
+    client.delete(f"/api/stores/{s['id']}")
+    assert client.get(f"/api/items/{item['id']}").json()["store"] is None
+    assert add(client, "milk").json()["items"][0]["store"] is None

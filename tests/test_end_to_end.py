@@ -546,3 +546,94 @@ def test_web_app_is_revalidated_on_every_load(app_client):
     # API responses keep their own headers.
     assert app_client.get("/api/items").headers["cache-control"] == "no-cache"
     assert "cache-control" not in app_client.get("/api/health").headers
+
+
+# --------------------------------------------------------------------------
+# v2: stores and remembered preferences (SPEC §11.8)
+# --------------------------------------------------------------------------
+
+
+async def test_v2_2_choice_made_in_app_applies_to_discord_adds(bot, fake_discord, app_client):
+    costco = app_client.post("/api/stores", json={"name": "Costco"}).json()
+    fake_discord.post("Bananas", ALICE)
+    await fake_discord.deliver(bot)
+    [item] = items(app_client)
+    assert (item["category"], item["store"]) == ("Produce", None)
+
+    r = app_client.patch(f"/api/items/{item['id']}", json={"store_id": costco["id"], "category": "Snacks"})
+    assert r.status_code == 200
+    assert app_client.delete(f"/api/items/{item['id']}").status_code == 204
+    await fake_discord.deliver(bot)
+
+    # Added again in Discord, different form of the name, by someone else.
+    fake_discord.post("3 banana", BOB)
+    await fake_discord.deliver(bot)
+    [again] = items(app_client)
+    assert (again["name"], again["quantity"]) == ("banana", 3)
+    assert (again["store"]["name"], again["category"]) == ("Costco", "Snacks")
+    # Discord shows nothing about stores (§11.1).
+    assert fake_discord.messages[int(again["discord_message_id"])].content == "3 banana"
+
+
+async def test_v2_3_corrected_category_is_remembered_only_for_that_item(bot, fake_discord, app_client):
+    fake_discord.post("Gloves", ALICE)
+    await fake_discord.deliver(bot)
+    [gloves] = items(app_client)
+    assert gloves["category"] == "Other"
+    app_client.patch(f"/api/items/{gloves['id']}", json={"category": "Household"})
+
+    fake_discord.post("gloves\nmop", BOB)
+    await fake_discord.deliver(bot)
+    got = {(it["name"], it["id"] == gloves["id"]): it["category"] for it in items(app_client)}
+    assert got[("gloves", False)] == "Household"
+    assert got[("mop", False)] == "Other"  # categorize() as before
+
+
+async def test_v2_5_bot_and_api_start_together_on_a_v1_database(tmp_path, monkeypatch, fake_discord):
+    import sqlite3 as _sqlite3
+    import threading
+
+    path = str(tmp_path / "data" / "grocery.db")
+    (tmp_path / "data").mkdir()
+    c = _sqlite3.connect(path)
+    c.executescript(db.SCHEMA)  # exactly the v1 schema, user_version 0
+    c.execute("INSERT INTO items (name, quantity, category, discord_message_id, added_by) "
+              "VALUES ('milk', 2, 'Dairy', '1300000000000000500', 'Sam')")
+    c.commit()
+    c.close()
+    monkeypatch.setenv("DATABASE_PATH", path)
+    monkeypatch.setenv("DISCORD_TOKEN", TOKEN)
+    monkeypatch.setenv("DISCORD_CHANNEL_ID", str(CHANNEL_ID))
+
+    errors = []
+    barrier = threading.Barrier(2, timeout=10)  # fail, don't hang
+
+    def start_api():
+        try:
+            barrier.wait()
+            with TestClient(api.app):
+                pass
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    def start_bot_db():
+        try:
+            barrier.wait()
+            conn = db.connect(path)
+            db.init_schema(conn)  # what bot.main() does
+            conn.close()
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    threads = [threading.Thread(target=start_api), threading.Thread(target=start_bot_db)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+
+    conn = db.connect(path)
+    assert db.schema_version(conn) == 2
+    [milk] = db.list_items(conn)
+    assert (milk["name"], milk["quantity"], milk["store"]) == ("milk", 2, None)
+    conn.close()

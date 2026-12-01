@@ -92,7 +92,7 @@ async def test_single_line_unparseable_reacts_question(client, conn, channel, mo
 
 
 async def test_single_line_sets_category(client, conn, channel, monkeypatch):
-    monkeypatch.setattr(botmod, "categorize", lambda name: "Dairy")
+    monkeypatch.setattr(db, "categorize", lambda name: "Dairy")
     await client.on_message(FakeMessage("milk", channel))
     assert items(conn)[0]["category"] == "Dairy"
 
