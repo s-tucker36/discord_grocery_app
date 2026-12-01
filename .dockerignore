@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.hypothesis
+tests
+web/tests
+web/tools
+web/package.json
+web/README.md
+web/node_modules
