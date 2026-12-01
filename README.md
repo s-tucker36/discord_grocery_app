@@ -71,6 +71,13 @@ You need Docker, a Discord server you manage, and Tailscale on the host.
 
 The app is then at `https://<host>.<tailnet>.ts.net`. Open it on your phone and use "Add to Home Screen". The API only listens on the host's localhost, so it can't be reached from the LAN or the internet, only through Tailscale.
 
+**Want a nicer address?** Instead of step 4, the app can join your tailnet as its own machine, for example `https://groceries.<tailnet>.ts.net`. This uses a Tailscale container next to the app ([`compose.tailscale.yaml`](compose.tailscale.yaml)), so Tailscale doesn't need to be installed on the host:
+
+1. In the Tailscale admin console, go to **Settings → Keys** and generate an auth key.
+2. In `.env`, uncomment `COMPOSE_FILE`, `TS_AUTHKEY` and `TS_HOSTNAME`, and fill in the key.
+3. Run `docker compose up -d`.
+4. In the admin console, open the new machine and choose **Disable key expiry**, so it doesn't drop off your tailnet after about six months.
+
 **Backups.** The list lives in the `grocery-data` volume. To copy it safely while the app is running:
 
 ```sh
