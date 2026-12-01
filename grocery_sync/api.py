@@ -65,7 +65,9 @@ def database_path() -> str:
 
 
 def get_conn() -> Iterator[Any]:
-    conn = db.connect(database_path())
+    # FastAPI can run this dependency's cleanup on a different worker thread
+    # from its setup, so the connection must be closable from another thread.
+    conn = db.connect(database_path(), check_same_thread=False)
     try:
         yield conn
     finally:

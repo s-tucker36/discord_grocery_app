@@ -99,10 +99,10 @@ class FakeDiscord:
 def fake_db(tmp_path, monkeypatch):
     t = TestDB(str(tmp_path / "grocery.db"))
 
-    def connect(path=None):
+    def connect(path=None, **kwargs):
         if t.fail_connect:
             raise RuntimeError("disk on fire")
-        c = _real_connect(t.path)
+        c = _real_connect(t.path, **kwargs)
         t.connections.append(c)
         return c
 
@@ -565,3 +565,21 @@ def test_deleting_store_moves_items_to_any_store(client):
     client.delete(f"/api/stores/{s['id']}")
     assert client.get(f"/api/items/{item['id']}").json()["store"] is None
     assert add(client, "milk").json()["items"][0]["store"] is None
+
+
+def test_request_connection_can_be_closed_on_another_thread(tmp_path, monkeypatch):
+    # Regression: FastAPI may finish a yield dependency on another worker
+    # thread. sqlite3 then refused to close the connection ("SQLite objects
+    # created in a thread can only be used in that same thread"), which was
+    # logged as an unhandled error and leaked the connection.
+    import threading
+
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "g.db"))
+    gen = api.get_conn()
+    opened = {}
+    t = threading.Thread(target=lambda: opened.setdefault("conn", next(gen)))
+    t.start()
+    t.join()
+    gen.close()  # runs the finally: conn.close() on this (different) thread
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened["conn"].execute("SELECT 1")
