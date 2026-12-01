@@ -114,8 +114,13 @@ class Preference(TypedDict):
     category: str | None
 
 
-def connect(path: str | None = None) -> sqlite3.Connection:
+def connect(path: str | None = None, *, check_same_thread: bool = True) -> sqlite3.Connection:
     """Open a connection with the §2 pragmas set.
+
+    ``check_same_thread=False`` lets a connection be used and closed by
+    different threads *one after another* (never at the same time). The API
+    needs it: FastAPI may close a request's connection on another worker
+    thread than the one that opened it.
 
     ``path`` defaults to ``$DATABASE_PATH``, then ``/data/grocery.db``. The
     parent directory is created if missing. Rows come back as
@@ -125,7 +130,7 @@ def connect(path: str | None = None) -> sqlite3.Connection:
         path = os.environ.get("DATABASE_PATH") or DEFAULT_DATABASE_PATH
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=5000")
     _enable_wal(conn)

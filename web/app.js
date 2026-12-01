@@ -1,8 +1,9 @@
-// grocery-sync PWA entry point (SPEC §6).
+// grocery-sync PWA entry point (SPEC §6, §11.7).
 import { createApi, ApiError, NetworkError } from "./lib/api.js";
 import { createStore } from "./lib/store.js";
 import { createPoller } from "./lib/poller.js";
 import { groupByCategory } from "./lib/group.js";
+import { ANY_STORE, groupByStore, knownStores, effectiveView, effectiveFilter, restoreFields } from "./lib/stores.js";
 import { formatLine } from "./lib/format.js";
 import { normalizeDisplayName } from "./lib/displayName.js";
 
@@ -20,6 +21,9 @@ const api = createApi({ getDisplayName: () => store.get("displayName") });
 const state = {
   items: store.get("items") ?? [],
   categories: store.get("categories") ?? DEFAULT_CATEGORIES,
+  stores: store.get("stores") ?? [],
+  view: store.get("view"), // "store" | "aisle" | null (default: §11.7)
+  storeFilter: store.get("storeFilter"), // store id or null
   loaded: false,
   offline: false,
   pending: new Set(), // ids with a DELETE in flight
@@ -37,9 +41,31 @@ const els = {
   loading: $("loading"),
   toasts: $("toasts"),
   identity: $("identity"),
-  catDialog: $("category-dialog"),
-  catItem: $("category-item"),
+  viewStore: $("view-store"),
+  viewAisle: $("view-aisle"),
+  manageStores: $("manage-stores"),
+  filterBar: $("filter-bar"),
+  filterText: $("filter-text"),
+  filterClear: $("filter-clear"),
+  itemDialog: $("item-dialog"),
+  itemTitle: $("item-title"),
+  storeOptions: $("store-options"),
   catOptions: $("category-options"),
+  storesDialog: $("stores-dialog"),
+  storesList: $("stores-list"),
+  storesEmpty: $("stores-empty"),
+  addStore: $("add-store"),
+  storeNameDialog: $("store-name-dialog"),
+  storeNameForm: $("store-name-form"),
+  storeNameTitle: $("store-name-title"),
+  storeNameInput: $("store-name-input"),
+  storeNameError: $("store-name-error"),
+  storeNameSave: $("store-name-save"),
+  storeNameCancel: $("store-name-cancel"),
+  confirmDialog: $("confirm-dialog"),
+  confirmTitle: $("confirm-title"),
+  confirmText: $("confirm-text"),
+  confirmOk: $("confirm-ok"),
   nameDialog: $("name-dialog"),
   nameForm: $("name-form"),
   nameInput: $("name-input"),
@@ -48,32 +74,109 @@ const els = {
 
 // ---------------------------------------------------------------- rendering
 
+function currentView() {
+  return effectiveView(state.view, state.stores, state.items);
+}
+
+function currentFilter() {
+  return currentView() === "store" ? effectiveFilter(state.storeFilter, state.stores, state.items) : null;
+}
+
 function render() {
   const readOnly = state.offline;
   els.banner.hidden = !state.offline;
   els.text.disabled = readOnly;
   els.addButton.disabled = readOnly;
+  els.manageStores.disabled = readOnly;
 
-  for (const node of els.list.querySelectorAll(".group")) node.remove();
+  const view = currentView();
+  const filter = currentFilter();
+  els.viewStore.setAttribute("aria-pressed", String(view === "store"));
+  els.viewAisle.setAttribute("aria-pressed", String(view === "aisle"));
+  const filterStore = knownStores(state.stores, state.items).find((st) => st.id === filter);
+  els.filterBar.hidden = !filterStore;
+  if (filterStore) els.filterText.textContent = `Shopping at ${filterStore.name} (plus ${ANY_STORE})`;
+
+  for (const node of els.list.querySelectorAll(".group, .store-section")) node.remove();
   const settled = state.loaded || state.offline;
   els.loading.hidden = settled || state.items.length > 0;
-  els.empty.hidden = !(settled && state.items.length === 0);
 
   const frag = document.createDocumentFragment();
-  for (const group of groupByCategory(state.items, state.categories)) {
-    const section = document.createElement("section");
-    section.className = "group";
-    const h = document.createElement("h2");
-    h.textContent = group.category;
-    const ul = document.createElement("ul");
-    for (const item of group.items) ul.append(renderItem(item, readOnly));
-    section.append(h, ul);
-    frag.append(section);
+  let shown = 0;
+  if (view === "store") {
+    for (const section of groupByStore(state.items, state.stores, state.categories, { onlyStoreId: filter })) {
+      frag.append(renderStoreSection(section, readOnly, filter));
+      shown += section.groups.reduce((n, g) => n + g.items.length, 0);
+    }
+  } else {
+    for (const group of groupByCategory(state.items, state.categories)) {
+      frag.append(renderGroup(group, "h2", readOnly, true));
+      shown += group.items.length;
+    }
   }
+  els.empty.hidden = !(settled && shown === 0);
+  els.empty.textContent = state.items.length && filterStore
+    ? `Nothing to get at ${filterStore.name}.`
+    : "The list is empty. Add something above or in Discord.";
   els.list.append(frag);
 }
 
-function renderItem(item, readOnly) {
+function renderGroup(group, headingTag, readOnly, showStore) {
+  const section = document.createElement("section");
+  section.className = "group";
+  const h = document.createElement(headingTag);
+  h.textContent = group.category;
+  const ul = document.createElement("ul");
+  for (const item of group.items) ul.append(renderItem(item, readOnly, showStore));
+  section.append(h, ul);
+  return section;
+}
+
+function renderStoreSection(section, readOnly, filter) {
+  const el = document.createElement("section");
+  el.className = "store-section";
+  const count = section.groups.reduce((n, g) => n + g.items.length, 0);
+  const h = document.createElement("h2");
+  h.className = "store-heading";
+  const countEl = document.createElement("span");
+  countEl.className = "count";
+  countEl.textContent = String(count);
+  if (section.store) {
+    // Tap a store to see only what to get there (§11.7).
+    const filtered = filter === section.store.id;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(filtered));
+    b.setAttribute("aria-label", filtered ? `Show all stores` : `Show only ${section.store.name}`);
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = filtered ? "Show all" : "Shop here";
+    b.append(document.createTextNode(section.label), countEl, hint);
+    b.addEventListener("click", () => setFilter(filtered ? null : section.store.id));
+    h.append(b);
+  } else {
+    h.classList.add("static");
+    h.append(document.createTextNode(section.label), " ", countEl);
+  }
+  el.append(h);
+  for (const group of section.groups) el.append(renderGroup(group, "h3", readOnly, false));
+  return el;
+}
+
+function setView(view) {
+  state.view = view;
+  store.set("view", view);
+  render();
+}
+
+function setFilter(storeId) {
+  state.storeFilter = storeId;
+  store.set("storeFilter", storeId);
+  render();
+  window.scrollTo({ top: 0 });
+}
+
+function renderItem(item, readOnly, showStore = false) {
   const pending = state.pending.has(item.id);
   const li = document.createElement("li");
   li.className = "item" + (pending ? " pending" : "");
@@ -105,7 +208,13 @@ function renderItem(item, readOnly) {
   }
   const meta = document.createElement("div");
   meta.className = "meta";
-  meta.textContent = `added by ${item.added_by}`;
+  if (showStore && item.store) {
+    const tag = document.createElement("span");
+    tag.className = "store-tag";
+    tag.textContent = item.store.name;
+    meta.append(tag);
+  }
+  meta.append(`added by ${item.added_by}`);
   body.append(title, meta);
 
   const more = document.createElement("button");
@@ -113,11 +222,11 @@ function renderItem(item, readOnly) {
   more.className = "more";
   more.textContent = "⋯";
   more.disabled = readOnly || pending;
-  more.setAttribute("aria-label", `Change category for ${item.name}`);
-  more.addEventListener("click", () => openCategoryPicker(item));
+  more.setAttribute("aria-label", `Store and category for ${item.name}`);
+  more.addEventListener("click", () => openItemSheet(item));
 
   li.append(label, body, more);
-  if (!readOnly && !pending) attachLongPress(body, () => openCategoryPicker(item));
+  if (!readOnly && !pending) attachLongPress(body, () => openItemSheet(item));
   return li;
 }
 
@@ -200,7 +309,9 @@ function showError(err, fallback) {
 function setOffline(offline) {
   if (state.offline === offline) return;
   state.offline = offline;
-  if (offline && els.catDialog.open) els.catDialog.close();
+  if (offline) {
+    for (const d of [els.itemDialog, els.storesDialog, els.storeNameDialog, els.confirmDialog]) if (d.open) d.close();
+  }
   render();
 }
 
@@ -218,7 +329,10 @@ async function refresh() {
   try {
     const result = await api.listItems();
     if (state.offline) setOffline(false);
-    if (result.changed) setItems(result.items);
+    if (result.changed) {
+      setItems(result.items);
+      loadStores(); // someone may have added, renamed or removed a store
+    }
   } catch (err) {
     if (err instanceof NetworkError) setOffline(true);
     else if (err instanceof ApiError && err.status >= 500) {
@@ -309,56 +423,240 @@ async function removeItem(item) {
 async function undoRemove(item) {
   try {
     const { items } = await api.addItems(formatLine(item));
-    // A re-added item is categorized again from its name; put it back
-    // where the person had it.
+    // A re-added item gets its store and category from memory (§11.4);
+    // put it back exactly where the person had it if those differ.
     const readded = items[0];
-    if (readded && readded.category !== item.category) {
-      await api.setCategory(readded.id, item.category).catch(() => {});
-    }
+    const fields = readded ? restoreFields(item, readded) : {};
+    if (Object.keys(fields).length) await api.updateItem(readded.id, fields).catch(() => {});
   } catch (err) {
     showError(err, `Couldn't restore ${item.name}.`);
   }
   forceRefresh();
 }
 
-// ---------------------------------------------------------------- category
+// ------------------------------------------------ item sheet (store + category)
 
-let pickerItem = null;
+let sheetItem = null;
 
-function openCategoryPicker(item) {
-  if (state.offline || els.catDialog.open) return;
-  pickerItem = item;
-  els.catItem.textContent = item.name;
-  els.catOptions.replaceChildren(
-    ...state.categories.map((category) => {
-      const b = document.createElement("button");
-      b.type = "submit";
-      b.value = category;
-      b.textContent = category;
-      if (category === item.category) b.setAttribute("aria-current", "true");
-      return b;
-    }),
-  );
-  els.catDialog.returnValue = "";
-  els.catDialog.showModal();
+function optionButton(value, label, current) {
+  const b = document.createElement("button");
+  b.type = "submit";
+  b.value = value;
+  b.textContent = label;
+  if (current) b.setAttribute("aria-current", "true");
+  return b;
 }
 
-els.catDialog.addEventListener("close", async () => {
-  const item = pickerItem;
-  const category = els.catDialog.returnValue;
-  pickerItem = null;
-  if (!item || !category || category === "cancel" || category === item.category) return;
-  // Optimistic: move it now, revert on failure.
+function renderItemSheet(item) {
+  const stores = knownStores(state.stores, state.items);
+  els.storeOptions.replaceChildren(
+    ...stores.map((st) => optionButton(`store:${st.id}`, st.name, item.store?.id === st.id)),
+    optionButton("store:none", ANY_STORE, !item.store),
+    optionButton("store:new", "+ New store…", false),
+  );
+  els.catOptions.replaceChildren(
+    ...state.categories.map((c) => optionButton(`cat:${c}`, c, c === item.category)),
+  );
+}
+
+function openItemSheet(item) {
+  if (state.offline || els.itemDialog.open) return;
+  sheetItem = item;
+  els.itemTitle.textContent = item.name;
+  renderItemSheet(item);
+  els.itemDialog.returnValue = "";
+  els.itemDialog.showModal();
+  // Pick up stores added elsewhere while the sheet is open.
+  loadStores().then(() => {
+    if (els.itemDialog.open && sheetItem === item) renderItemSheet(item);
+  });
+}
+
+els.itemDialog.addEventListener("close", async () => {
+  const item = sheetItem;
+  const value = els.itemDialog.returnValue;
+  sheetItem = null;
+  if (!item || !value || value === "cancel") return;
+
+  if (value.startsWith("cat:")) {
+    const category = value.slice(4);
+    if (category !== item.category) await changeItem(item, { category }, { category });
+  } else if (value === "store:none") {
+    if (item.store) await changeItem(item, { store_id: null }, { store: null });
+  } else if (value === "store:new") {
+    const created = await askStoreName({ title: "New store", save: (name) => api.createStore(name) });
+    if (created) {
+      await loadStores();
+      await changeItem(item, { store_id: created.id }, { store: { id: created.id, name: created.name } });
+    }
+  } else if (value.startsWith("store:")) {
+    const id = Number(value.slice(6));
+    const st = knownStores(state.stores, state.items).find((x) => x.id === id);
+    if (st && item.store?.id !== id) await changeItem(item, { store_id: id }, { store: { ...st } });
+  }
+});
+
+// Optimistic update: move it now, revert if the server says no.
+async function changeItem(item, fields, localPatch) {
   const before = state.items;
-  setItems(state.items.map((i) => (i.id === item.id ? { ...i, category } : i)));
+  setItems(state.items.map((i) => (i.id === item.id ? { ...i, ...localPatch } : i)));
   try {
-    await api.setCategory(item.id, category);
+    await api.updateItem(item.id, fields);
   } catch (err) {
     setItems(before);
-    showError(err, "Couldn't change the category.");
+    showError(err, "Couldn't save that change.");
   }
   forceRefresh();
-});
+}
+
+// ------------------------------------------------------------------ stores
+
+async function loadStores() {
+  try {
+    const stores = await api.stores();
+    if (Array.isArray(stores)) {
+      state.stores = stores;
+      store.set("stores", stores);
+      render();
+      if (els.storesDialog.open) renderStoresList();
+    }
+  } catch {
+    /* keep cached list */
+  }
+}
+
+// Ask for a store name; `save(name)` does the request. Server errors (e.g.
+// 409 "already exists") are shown in the dialog so the person can fix them.
+// Resolves to save()'s result, or null if cancelled.
+function askStoreName({ title, initial = "", submitLabel = "Save", save }) {
+  return new Promise((resolve) => {
+    els.storeNameTitle.textContent = title;
+    els.storeNameSave.textContent = submitLabel;
+    els.storeNameInput.value = initial;
+    els.storeNameError.textContent = "";
+    const finish = (result) => {
+      els.storeNameForm.removeEventListener("submit", onSubmit);
+      els.storeNameCancel.removeEventListener("click", onCancel);
+      els.storeNameDialog.removeEventListener("cancel", onCancel);
+      if (els.storeNameDialog.open) els.storeNameDialog.close();
+      resolve(result);
+    };
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      const name = els.storeNameInput.value.replace(/\s+/g, " ").trim();
+      if (!name || name.length > 40) {
+        els.storeNameError.textContent = "Use 1–40 characters.";
+        return;
+      }
+      els.storeNameSave.disabled = true;
+      try {
+        finish(await save(name));
+      } catch (err) {
+        if (err instanceof ApiError && err.status < 500) els.storeNameError.textContent = err.message;
+        else {
+          finish(null);
+          showError(err, "Couldn't save the store.");
+        }
+      } finally {
+        els.storeNameSave.disabled = false;
+      }
+    };
+    const onCancel = (e) => {
+      e?.preventDefault?.();
+      finish(null);
+    };
+    els.storeNameForm.addEventListener("submit", onSubmit);
+    els.storeNameCancel.addEventListener("click", onCancel);
+    els.storeNameDialog.addEventListener("cancel", onCancel);
+    els.storeNameDialog.showModal();
+    els.storeNameInput.focus();
+  });
+}
+
+function askConfirm({ title, text, confirmLabel = "Delete" }) {
+  return new Promise((resolve) => {
+    els.confirmTitle.textContent = title;
+    els.confirmText.textContent = text;
+    els.confirmOk.textContent = confirmLabel;
+    els.confirmDialog.returnValue = "";
+    els.confirmDialog.addEventListener(
+      "close",
+      () => resolve(els.confirmDialog.returnValue === "confirm"),
+      { once: true },
+    );
+    els.confirmDialog.showModal();
+  });
+}
+
+function renderStoresList() {
+  const stores = state.stores;
+  els.storesEmpty.hidden = stores.length > 0;
+  els.storesList.replaceChildren(
+    ...stores.map((st) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = st.name;
+      const small = document.createElement("small");
+      const n = st.item_count ?? 0;
+      small.textContent = `${n} item${n === 1 ? "" : "s"} on the list`;
+      name.append(small);
+      const rename = document.createElement("button");
+      rename.type = "button";
+      rename.textContent = "Rename";
+      rename.setAttribute("aria-label", `Rename ${st.name}`);
+      rename.addEventListener("click", () => renameStore(st));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "delete";
+      del.textContent = "Delete";
+      del.setAttribute("aria-label", `Delete ${st.name}`);
+      del.addEventListener("click", () => deleteStore(st));
+      li.append(name, rename, del);
+      return li;
+    }),
+  );
+}
+
+async function openManageStores() {
+  if (state.offline || els.storesDialog.open) return;
+  renderStoresList();
+  els.storesDialog.showModal();
+  await loadStores();
+}
+
+async function addStore() {
+  const created = await askStoreName({ title: "New store", save: (name) => api.createStore(name) });
+  if (created) await loadStores();
+}
+
+async function renameStore(st) {
+  const renamed = await askStoreName({
+    title: `Rename ${st.name}`, initial: st.name, save: (name) => api.renameStore(st.id, name),
+  });
+  if (renamed) {
+    await loadStores();
+    forceRefresh();
+  }
+}
+
+async function deleteStore(st) {
+  const n = st.item_count ?? 0;
+  const ok = await askConfirm({
+    title: `Delete ${st.name}?`,
+    text: (n ? `${n} item${n === 1 ? "" : "s"} will move to ${ANY_STORE}. ` : "") +
+      `Items you usually get at ${st.name} will stop going there automatically.`,
+  });
+  if (!ok) return;
+  try {
+    await api.deleteStore(st.id);
+  } catch (err) {
+    if (!(err instanceof ApiError && err.code === "not_found")) showError(err, `Couldn't delete ${st.name}.`);
+  }
+  if (state.storeFilter === st.id) setFilter(null);
+  await loadStores();
+  forceRefresh();
+}
 
 // ---------------------------------------------------------------- identity
 
@@ -448,6 +746,11 @@ els.text.addEventListener("keydown", (e) => {
 });
 els.text.addEventListener("input", autoGrow);
 els.identity.addEventListener("click", () => askForName());
+els.viewStore.addEventListener("click", () => setView("store"));
+els.viewAisle.addEventListener("click", () => setView("aisle"));
+els.filterClear.addEventListener("click", () => setFilter(null));
+els.manageStores.addEventListener("click", () => openManageStores());
+els.addStore.addEventListener("click", () => addStore());
 window.addEventListener("offline", () => setOffline(true));
 window.addEventListener("online", () => poller.now());
 
@@ -458,4 +761,5 @@ if ("serviceWorker" in navigator) {
 render();
 loadIdentity();
 loadCategories();
+loadStores();
 poller.start();

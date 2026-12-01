@@ -22,6 +22,17 @@
         placeholder="Add items… (e.g. 2 milk 1 gal)"></textarea>
       <button type="submit" id="add-button" class="add-button" aria-label="Add">+</button>
     </form>
+    <div class="toolbar">
+      <div class="segmented" role="group" aria-label="View">
+        <button type="button" id="view-store" aria-pressed="false">By store</button>
+        <button type="button" id="view-aisle" aria-pressed="false">By aisle</button>
+      </div>
+      <button type="button" id="manage-stores" class="tool-button">Stores</button>
+    </div>
+    <div id="filter-bar" class="filter-bar" role="status" hidden>
+      <span id="filter-text"></span>
+      <button type="button" id="filter-clear">Show all</button>
+    </div>
     <div id="offline-banner" class="banner" role="status" hidden>Offline — showing the last list loaded. Changes are disabled.</div>
   </header>
 
@@ -36,11 +47,45 @@
 
   <div id="toasts" class="toasts" aria-live="assertive"></div>
 
-  <dialog id="category-dialog" class="sheet" aria-labelledby="category-title">
+  <dialog id="item-dialog" class="sheet" aria-labelledby="item-title">
     <form method="dialog">
-      <h2 id="category-title">Category</h2>
-      <p id="category-item" class="sheet-sub"></p>
+      <h2 id="item-title"></h2>
+      <p class="sheet-sub">Your choice is remembered the next time this item is added.</p>
+      <h3 class="sheet-section">Store</h3>
+      <div id="store-options" class="options"></div>
+      <h3 class="sheet-section">Category</h3>
       <div id="category-options" class="options"></div>
+      <button value="cancel" class="secondary">Cancel</button>
+    </form>
+  </dialog>
+
+  <dialog id="stores-dialog" class="sheet" aria-labelledby="stores-title">
+    <form method="dialog">
+      <h2 id="stores-title">Stores</h2>
+      <p class="sheet-sub">Shared with everyone using the list.</p>
+      <p id="stores-empty" class="sheet-sub" hidden>No stores yet.</p>
+      <ul id="stores-list" class="manage-list"></ul>
+      <button type="button" id="add-store" class="primary">+ Add store</button>
+      <button value="done" class="secondary">Done</button>
+    </form>
+  </dialog>
+
+  <dialog id="store-name-dialog" class="sheet" aria-labelledby="store-name-title">
+    <form id="store-name-form" method="dialog" novalidate>
+      <h2 id="store-name-title">New store</h2>
+      <label for="store-name-input" class="visually-hidden">Store name</label>
+      <input id="store-name-input" maxlength="40" autocomplete="off" autocapitalize="words" required>
+      <p id="store-name-error" class="field-error" role="alert"></p>
+      <button type="submit" id="store-name-save" class="primary">Save</button>
+      <button type="button" id="store-name-cancel" class="secondary">Cancel</button>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="sheet" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text" class="sheet-sub"></p>
+      <button value="confirm" id="confirm-ok" class="primary danger">Delete</button>
       <button value="cancel" class="secondary">Cancel</button>
     </form>
   </dialog>

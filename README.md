@@ -12,7 +12,9 @@ Type `2 milk 1 gal` in Discord or in the app and it appears in both places. Dele
 - **Natural input.** `2 lb chicken thighs`, `3 7up 2L`, `eggs 12 ct`. Quantities, sizes and units are pulled out of free text, and number-like names such as `2% milk` and `7up` are left alone.
 - **Paste a whole list.** A multi-line Discord message is split into one bot post per item, each of which can be removed on its own.
 - **Two-way sync.** Deleting a Discord message removes its item. Ticking an item in the app deletes its Discord message. Anyone can react 🗑️ to remove an item they can't delete themselves.
-- **Auto-categorized.** Items are grouped into aisles (Produce, Dairy, Bakery…), and you can change an item's category in the app.
+- **Sorted by store.** Give items a store (Costco, Aldi…) in the app and the list groups by store, then by aisle. Tap a store to see only what to get there while you shop.
+- **Remembers your choices.** Put Bananas under Costco or Gloves in Household once, and the next time anyone adds them, from Discord or the app, they go there automatically.
+- **Auto-categorized.** Items are grouped into aisles (Produce, Dairy, Bakery…) from their names, and you can change an item's category in the app.
 - **Catches up after downtime.** If the bot was offline, it reconciles adds and deletes from the channel history when it starts.
 - **Installable web app.** A mobile-first PWA with light and dark mode, Undo, and a read-only offline view. No build step.
 - **No login to manage.** Access and identity come from [Tailscale](https://tailscale.com/): only devices on your tailnet can reach the app, and items are attributed to the person's Tailscale name.

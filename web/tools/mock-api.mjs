@@ -1,4 +1,4 @@
-// Local preview: serves web/ plus an in-memory fake of the SPEC §5 API.
+// Local preview: serves web/ plus an in-memory fake of the SPEC §5 and §11.5 API.
 // No Discord, no database. For trying the UI only.
 //   node tools/mock-api.mjs [port]     (default 8000; set MOCK_ME_SOURCE=default to test the name prompt)
 import { createServer } from "node:http";
@@ -14,6 +14,12 @@ const KEYWORDS = { Produce: ["apple", "banana", "lettuce"], Dairy: ["milk", "che
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".webmanifest": "application/manifest+json", ".png": "image/png", ".json": "application/json" };
 
 let nextId = 1;
+let nextStoreId = 1;
+const stores = [];
+const prefs = new Map(); // name key -> { store_id, category } (§11.4)
+const key = (name) => { const k = name.toLowerCase().split(/\s+/).filter(Boolean).join(" "); return /[^s]s$/.test(k) ? k.slice(0, -1) : k; };
+const storeRows = () => [...stores].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+  .map((st) => ({ ...st, item_count: items.filter((i) => i.store?.id === st.id).length }));
 let snowflake = 1312345678901234500n;
 const items = [];
 const categorize = (name) => Object.entries(KEYWORDS).find(([, ks]) => ks.some((k) => name.toLowerCase().includes(k)))?.[0] ?? "Other";
@@ -25,7 +31,11 @@ function add(line, by) {
     id: nextId++, name: m[3], quantity: m[1] ? +m[1] : 1, size: m[2] ?? null,
     category: categorize(m[3]), discord_message_id: String(snowflake++), added_by: by,
     created_at: new Date().toISOString(),
+    store: null,
   };
+  const pref = prefs.get(key(item.name));
+  if (pref?.store_id != null) { const st = stores.find((x) => x.id === pref.store_id); if (st) item.store = { id: st.id, name: st.name }; }
+  if (pref?.category) item.category = pref.category;
   items.push(item);
   return item;
 }
@@ -76,15 +86,46 @@ createServer(async (req, res) => {
         if (!created.length) return send(422, err("nothing_parsed", "No items found in that text."));
         return send(201, { items: created, skipped });
       }
+      const storeMatch = p.match(/^\/stores\/(\d+)$/);
+      if (req.method === "GET" && p === "/stores") return send(200, { stores: storeRows() });
+      if ((req.method === "POST" && p === "/stores") || (req.method === "PATCH" && storeMatch)) {
+        const name = String((await body(req)).name ?? "").replace(/\s+/g, " ").trim();
+        if (!name || name.length > 40) return send(422, err("validation_error", "Store names must be 1–40 characters."));
+        const existing = storeMatch && stores.find((x) => x.id === +storeMatch[1]);
+        if (storeMatch && !existing) return send(404, err("not_found", "No such store."));
+        if (stores.some((x) => x !== existing && x.name.toLowerCase() === name.toLowerCase()))
+          return send(409, err("conflict", `A store named '${name}' already exists.`));
+        if (existing) {
+          existing.name = name;
+          for (const i of items) if (i.store?.id === existing.id) i.store.name = name;
+          return send(200, storeRows().find((x) => x.id === existing.id));
+        }
+        stores.push({ id: nextStoreId++, name });
+        return send(201, storeRows().find((x) => x.name === name));
+      }
+      if (req.method === "DELETE" && storeMatch) {
+        const i = stores.findIndex((x) => x.id === +storeMatch[1]);
+        if (i === -1) return send(404, err("not_found", "No such store."));
+        const [gone] = stores.splice(i, 1);
+        for (const it of items) if (it.store?.id === gone.id) it.store = null;
+        for (const pref of prefs.values()) if (pref.store_id === gone.id) pref.store_id = null;
+        return send(204);
+      }
       if (idMatch) {
         const idx = items.findIndex((i) => i.id === +idMatch[1]);
         if (idx === -1) return send(404, err("not_found", `Item ${idMatch[1]} does not exist.`));
         if (req.method === "GET") return send(200, items[idx]);
         if (req.method === "DELETE") { items.splice(idx, 1); return send(204); }
         if (req.method === "PATCH") {
-          const { category } = await body(req);
-          if (!CATEGORIES.includes(category)) return send(422, err("validation_error", "Unknown category."));
-          items[idx].category = category;
+          const b = await body(req);
+          if (!("category" in b) && !("store_id" in b)) return send(422, err("validation_error", "Nothing to change."));
+          if ("category" in b && !CATEGORIES.includes(b.category)) return send(422, err("validation_error", "Unknown category."));
+          const st = b.store_id == null ? null : stores.find((x) => x.id === b.store_id);
+          if ("store_id" in b && b.store_id != null && !st) return send(422, err("validation_error", "Unknown store."));
+          const pref = prefs.get(key(items[idx].name)) ?? {};
+          if ("category" in b) { items[idx].category = b.category; pref.category = b.category; }
+          if ("store_id" in b) { items[idx].store = st ? { id: st.id, name: st.name } : null; pref.store_id = b.store_id; }
+          prefs.set(key(items[idx].name), pref);
           return send(200, items[idx]);
         }
       }

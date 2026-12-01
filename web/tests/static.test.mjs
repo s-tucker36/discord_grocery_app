@@ -58,3 +58,8 @@ test("styles support dark mode and 44px tap targets", () => {
   assert.match(css, /prefers-color-scheme:\s*dark/);
   assert.match(css, /--tap:\s*44px/);
 });
+
+test("the hidden attribute always wins over component display rules", () => {
+  // .filter-bar sets display:flex; without this rule it showed while hidden.
+  assert.match(read("styles.css").toString(), /\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+});

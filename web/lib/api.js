@@ -1,4 +1,4 @@
-// Client for the endpoints in SPEC §5. Nothing else is called.
+// Client for the endpoints in SPEC §5 and §11.5. Nothing else is called.
 
 export class ApiError extends Error {
   constructor(status, code, message, body) {
@@ -99,9 +99,37 @@ export function createApi({ fetch: fetchImpl = globalThis.fetch.bind(globalThis)
     },
 
     async setCategory(id, category) {
-      const res = await request("PATCH", `/items/${encodeURIComponent(id)}`, { body: { category } });
+      return this.updateItem(id, { category });
+    },
+
+    // fields: { category?, store_id? } (store_id null = Any store). SPEC §11.5.
+    async updateItem(id, fields) {
+      const res = await request("PATCH", `/items/${encodeURIComponent(id)}`, { body: fields });
       if (!res.ok) await fail(res);
       return readJson(res);
+    },
+
+    async stores() {
+      const res = await request("GET", "/stores");
+      if (!res.ok) await fail(res);
+      return (await readJson(res)).stores;
+    },
+
+    async createStore(name) {
+      const res = await request("POST", "/stores", { body: { name } });
+      if (res.status !== 201) await fail(res);
+      return readJson(res);
+    },
+
+    async renameStore(id, name) {
+      const res = await request("PATCH", `/stores/${encodeURIComponent(id)}`, { body: { name } });
+      if (!res.ok) await fail(res);
+      return readJson(res);
+    },
+
+    async deleteStore(id) {
+      const res = await request("DELETE", `/stores/${encodeURIComponent(id)}`);
+      if (res.status !== 204) await fail(res);
     },
 
     async deleteItem(id) {
