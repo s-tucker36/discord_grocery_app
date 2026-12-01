@@ -30,3 +30,7 @@ uv pip install --python .venv/bin/python -e '.[test]'
 .venv/bin/python -m pytest          # Docker smoke tests skip when Docker isn't installed
 (cd web && npm test)                # Node ≥ 20, no dependencies
 ```
+
+## License
+
+[MIT](LICENSE)
