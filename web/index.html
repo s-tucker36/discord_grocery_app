@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Grocery Sync</title>
+  <meta name="description" content="Shared grocery list, synced with Discord.">
+  <meta name="theme-color" content="#2f7d4f" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14231a" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <form id="add-form" class="add" autocomplete="off">
+      <label for="add-text" class="visually-hidden">Add items</label>
+      <textarea id="add-text" rows="1" maxlength="2000" enterkeyhint="send"
+        placeholder="Add items… (e.g. 2 milk 1 gal)"></textarea>
+      <button type="submit" id="add-button" class="add-button" aria-label="Add">+</button>
+    </form>
+    <div id="offline-banner" class="banner" role="status" hidden>Offline — showing the last list loaded. Changes are disabled.</div>
+  </header>
+
+  <main id="list" class="list" aria-live="polite">
+    <p id="empty" class="empty" hidden>The list is empty. Add something above or in Discord.</p>
+    <p id="loading" class="empty">Loading…</p>
+  </main>
+
+  <footer class="foot">
+    <button type="button" id="identity" class="identity" hidden></button>
+  </footer>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <dialog id="category-dialog" class="sheet" aria-labelledby="category-title">
+    <form method="dialog">
+      <h2 id="category-title">Category</h2>
+      <p id="category-item" class="sheet-sub"></p>
+      <div id="category-options" class="options"></div>
+      <button value="cancel" class="secondary">Cancel</button>
+    </form>
+  </dialog>
+
+  <dialog id="name-dialog" class="sheet" aria-labelledby="name-title">
+    <form id="name-form" method="dialog" novalidate>
+      <h2 id="name-title">What's your name?</h2>
+      <p class="sheet-sub">It's shown next to the items you add, here and in Discord.</p>
+      <label for="name-input" class="visually-hidden">Your name</label>
+      <input id="name-input" maxlength="64" autocomplete="nickname" autocapitalize="words" required>
+      <p id="name-error" class="field-error" role="alert"></p>
+      <button type="submit" class="primary">Save</button>
+    </form>
+  </dialog>
+</body>
+</html>
