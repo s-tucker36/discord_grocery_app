@@ -77,3 +77,19 @@ def test_api_health_on_fresh_volume(image):
     finally:
         docker("rm", "-f", name, check=False)
         docker("volume", "rm", "-f", volume, check=False)
+
+
+def test_tailscale_sidecar_overlay_is_valid():
+    if not (ROOT / ".env").exists():
+        pytest.skip("no .env yet: compose's env_file can't be resolved")
+    out = json.loads(docker(
+        "compose", "-f", str(ROOT / "compose.yaml"), "-f", str(ROOT / "compose.tailscale.yaml"),
+        "config", "--format", "json",
+    ).stdout)
+    ts = out["services"]["tailscale"]
+    assert ts["environment"]["TS_SERVE_CONFIG"] == "/config/serve.json"
+    serve = json.loads((ROOT / "tailscale" / "serve.json").read_text())
+    [handler] = serve["Web"].values()
+    assert handler["Handlers"]["/"]["Proxy"] == "http://api:8000"
+    # The overlay must not change how the API is exposed on the host.
+    assert out["services"]["api"]["ports"][0]["host_ip"] == "127.0.0.1"

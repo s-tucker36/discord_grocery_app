@@ -343,6 +343,7 @@ If step 3 fails after step 2 succeeded, delete the Discord message just posted, 
 | `LOG_LEVEL` | bot, api | Default `INFO` |
 
 - **Network access:** Tailscale runs on the host, not in Compose. A one-time setup step is `tailscale serve --bg --https=443 http://127.0.0.1:8000` (§5.2). The README will document this together with `docker compose up -d`.
+- **Optional sidecar:** `compose.tailscale.yaml` adds a `tailscale` service that joins the tailnet as its own machine (`TS_HOSTNAME`, default `groceries`) and runs Tailscale Serve inside the container, proxying to `api:8000`. This gives the app its own address, `https://groceries.<tailnet>.ts.net`, without installing Tailscale on the host. The identity headers in §5.2 work the same way. It's enabled with `COMPOSE_FILE=compose.yaml:compose.tailscale.yaml` in `.env`. The API's `127.0.0.1:8000` host port is unchanged.
 - **Backup:** copy `/data/grocery.db` using `sqlite3 .backup`, which is safe while the app is running.
 
 ---

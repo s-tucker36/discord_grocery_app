@@ -1,0 +1,32 @@
+# Optional: give the app its own Tailscale machine, e.g.
+# https://groceries.<tailnet>.ts.net, instead of serving it from the host
+# with `tailscale serve` (SPEC.md §7). Doesn't need Tailscale on the host.
+#
+# Turn it on by adding to .env:
+#   COMPOSE_FILE=compose.yaml:compose.tailscale.yaml
+#   TS_AUTHKEY=tskey-auth-...      # one-time key from the Tailscale admin console
+#   TS_HOSTNAME=groceries          # optional; the machine name on your tailnet
+# then `docker compose up -d`. The key is only used for the first login; the
+# machine's identity is kept in the tailscale-state volume.
+services:
+  tailscale:
+    image: tailscale/tailscale:v1.104.7
+    hostname: ${TS_HOSTNAME:-groceries}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-groceries}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      # Userspace networking: no /dev/net/tun or extra capabilities needed.
+      # Serve still proxies to the api container over the compose network.
+      TS_USERSPACE: "true"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  tailscale-state:
