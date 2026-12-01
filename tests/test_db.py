@@ -215,3 +215,33 @@ def test_write_visible_on_second_connection(db_path, conn):
         assert db.get_item(conn, item["id"]) is None
     finally:
         other.close()
+
+
+import threading  # noqa: E402
+
+
+def test_simultaneous_connects_to_a_new_database(tmp_path):
+    # Regression: two processes opening a database that isn't in WAL mode yet
+    # used to fail with "database is locked" (seen in ~1 of 10 runs of the
+    # migration test above). Repeat to make a race likely.
+    for attempt in range(30):
+        path = str(tmp_path / f"new-{attempt}.db")
+        sqlite3.connect(path).execute("CREATE TABLE t (x)").connection.close()  # rollback-journal db
+        errors, barrier = [], threading.Barrier(6, timeout=10)
+
+        def open_it():
+            try:
+                barrier.wait()
+                db.connect(path).close()
+            except Exception as exc:  # pragma: no cover - reported below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=open_it) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == [], f"attempt {attempt}: {errors}"
+        c = sqlite3.connect(path)
+        assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        c.close()

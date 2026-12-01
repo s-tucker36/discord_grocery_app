@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TypedDict
@@ -76,10 +77,30 @@ def connect(path: str | None = None) -> sqlite3.Connection:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
+    _enable_wal(conn)
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def _enable_wal(conn: sqlite3.Connection, timeout: float = 5.0) -> None:
+    """Switch to WAL, retrying while another connection holds the database.
+
+    Switching a database that isn't in WAL mode yet needs an exclusive lock,
+    and SQLite returns "database is locked" right away (it doesn't use the
+    busy timeout) when another connection is open at the same moment. That
+    happens when the bot and the API start together on a new database.
+    Once the file is in WAL mode, this pragma doesn't need the lock.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
