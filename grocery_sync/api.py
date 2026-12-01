@@ -200,6 +200,22 @@ async def require_json_content_type(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def revalidate_web_app(request: Request, call_next):
+    """Make browsers check for a new web app on every load.
+
+    StaticFiles sends ETag and Last-Modified but no Cache-Control, so
+    browsers guess how long their copy stays fresh (often ~10% of the
+    file's age). After a deploy, an installed app could keep running old
+    JavaScript for days. ``no-cache`` keeps the copy but revalidates it each
+    time; an unchanged file costs only a 304.
+    """
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/") and "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.exception_handler(ApiError)
 async def _api_error(request: Request, exc: ApiError) -> JSONResponse:
     return error_response(exc.status, exc.code, exc.message, **exc.extra)
