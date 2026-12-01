@@ -532,3 +532,17 @@ def test_web_app_is_served_from_the_same_origin(app_client):
     assert r.status_code == 200 and "text/html" in r.headers["content-type"]
     for path in ("/app.js", "/sw.js", "/manifest.webmanifest", "/lib/format.js", "/lib/parse.js"):
         assert app_client.get(path).status_code == 200, path
+
+
+def test_web_app_is_revalidated_on_every_load(app_client):
+    # Without Cache-Control, browsers guess a freshness lifetime and an
+    # installed app can run old JavaScript for days after a deploy.
+    for path in ("/", "/app.js", "/sw.js", "/lib/api.js", "/manifest.webmanifest"):
+        r = app_client.get(path)
+        assert r.headers["cache-control"] == "no-cache", path
+        etag = r.headers["etag"]
+        again = app_client.get(path, headers={"If-None-Match": etag})
+        assert again.status_code == 304, path  # unchanged: cheap revalidation
+    # API responses keep their own headers.
+    assert app_client.get("/api/items").headers["cache-control"] == "no-cache"
+    assert "cache-control" not in app_client.get("/api/health").headers
