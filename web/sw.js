@@ -19,6 +19,7 @@ const SHELL = [
   "lib/group.js",
   "lib/poller.js",
   "lib/store.js",
+  "lib/stores.js",
   "manifest.webmanifest",
   "icons/icon-192.png",
   "icons/icon-512.png",

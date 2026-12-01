@@ -1,6 +1,6 @@
 # grocery-sync — Specification
 
-Status: v1 shipped · v2 (§11, stores and remembered preferences) proposed
+Status: v1 and v2 (§11, stores and remembered preferences) shipped
 
 A shared grocery list that stays in sync between one Discord channel and a mobile web app. People add items by typing in Discord or in the app. Removing an item in either place removes it in both.
 
@@ -400,7 +400,7 @@ v1 ships exactly as specified above. These were considered and deliberately defe
 
 ## 11. v2: Stores and remembered preferences
 
-Status: proposed. This builds on v1, and everything in §1–9 still applies except where this section says otherwise.
+Status: shipped. This builds on v1, and everything in §1–9 still applies except where this section says otherwise.
 
 Goal: at the shop, show only what to buy *there*. Without anyone having to think about it, an item someone usually buys at Costco should land under Costco the next time it's added.
 

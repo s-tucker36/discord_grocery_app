@@ -38,6 +38,9 @@
 
 * { box-sizing: border-box; }
 
+/* `hidden` must win over component display rules (e.g. .filter-bar's flex). */
+[hidden] { display: none !important; }
+
 html { -webkit-text-size-adjust: 100%; }
 
 body {
@@ -81,6 +84,32 @@ body {
   max-width: 640px; margin: 8px auto 0; padding: 8px 12px;
   border-radius: 8px; background: var(--banner-bg); color: var(--banner-text);
   font-size: 14px;
+}
+
+/* ---- View toolbar (SPEC §11.7) ---- */
+.toolbar { display: flex; gap: 8px; align-items: center; max-width: 640px; margin: 8px auto 0; }
+.segmented {
+  flex: 1; display: grid; grid-template-columns: 1fr 1fr; padding: 3px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.segmented button, .tool-button {
+  min-height: 38px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--muted); font: inherit; font-size: 15px; cursor: pointer;
+}
+.segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.tool-button {
+  flex: none; min-height: var(--tap); padding: 0 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text);
+}
+.filter-bar {
+  display: flex; align-items: center; gap: 8px; max-width: 640px; margin: 8px auto 0;
+  padding: 4px 4px 4px 12px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--accent); font-size: 14px;
+}
+.filter-bar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.filter-bar button {
+  flex: none; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer;
 }
 
 /* ---- List ---- */
@@ -127,6 +156,27 @@ body {
 }
 .more:hover, .more:focus-visible { background: var(--bg); }
 .more:disabled { opacity: .4; cursor: not-allowed; }
+
+/* ---- By store sections ---- */
+.store-section { margin-top: 20px; }
+.store-section:first-child { margin-top: 12px; }
+.store-heading { margin: 0 0 2px; font-size: 18px; font-weight: 700; }
+.store-heading button {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: var(--tap);
+  padding: 0 4px; border: 0; background: none; color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.store-heading .count { color: var(--muted); font-size: 14px; font-weight: 400; }
+.store-heading .hint { margin-left: auto; color: var(--accent); font-size: 13px; font-weight: 600; }
+.store-heading.static { padding: 10px 4px; }
+.store-section .group h3 {
+  margin: 10px 4px 6px; font-size: 12px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .06em; color: var(--heading);
+}
+.store-tag {
+  display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 6px;
+  background: var(--bg); border: 1px solid var(--line); color: var(--text); font-size: 11px;
+}
 
 /* ---- Footer ---- */
 .foot { max-width: 640px; margin: 0 auto; padding: 0 12px 24px; text-align: center; }
@@ -179,6 +229,25 @@ body {
   font: inherit; color: var(--text); background: var(--bg);
   border: 1px solid var(--line); border-radius: 10px;
 }
+.sheet-section {
+  margin: 12px 0 6px; font-size: 12px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .06em; color: var(--heading);
+}
+.sheet .primary.danger { background: var(--error); color: #fff; }
+.manage-list { list-style: none; margin: 0 0 4px; padding: 0; }
+.manage-list li {
+  display: flex; align-items: center; gap: 6px; min-height: 52px;
+  border-top: 1px solid var(--line);
+}
+.manage-list li:first-child { border-top: 0; }
+.manage-list .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.manage-list .name small { display: block; color: var(--muted); font-size: 12px; }
+.manage-list button {
+  flex: none; min-height: var(--tap); min-width: var(--tap); padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg);
+  color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
+}
+.manage-list button.delete { color: var(--error); }
 .field-error { color: var(--error); font-size: 14px; min-height: 1.2em; margin: 6px 0 0; }
 
 @media (prefers-reduced-motion: no-preference) {

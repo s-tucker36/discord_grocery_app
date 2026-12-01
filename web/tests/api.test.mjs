@@ -18,11 +18,14 @@ function fakeFetch(...replies) {
 
 const ITEM = { id: 42, name: "2% milk", quantity: 2, size: "1 gal", category: "Dairy", discord_message_id: "1312345678901234567", added_by: "Sam", created_at: "2026-11-30T17:05:12.345Z" };
 
-// Only the endpoints in SPEC §5.2/§5.3.
+// Only the endpoints in SPEC §5.2/§5.3 and §11.5.
 const ALLOWED = [
   ["GET", /^\/api\/me$/], ["GET", /^\/api\/health$/], ["GET", /^\/api\/categories$/],
   ["GET", /^\/api\/items$/], ["GET", /^\/api\/items\/\d+$/], ["POST", /^\/api\/items$/],
   ["PATCH", /^\/api\/items\/\d+$/], ["DELETE", /^\/api\/items\/\d+$/],
+  // SPEC §11.5
+  ["GET", /^\/api\/stores$/], ["POST", /^\/api\/stores$/],
+  ["PATCH", /^\/api\/stores\/\d+$/], ["DELETE", /^\/api\/stores\/\d+$/],
 ];
 const allowed = (c) => ALLOWED.some(([m, re]) => m === c.method && re.test(c.url));
 
@@ -139,4 +142,39 @@ test("every request targets an endpoint from SPEC §5", async () => {
   await api.me(); await api.categories(); await api.listItems();
   await api.addItems("milk"); await api.setCategory(7, "Dairy"); await api.deleteItem(7);
   for (const c of f.calls) assert.ok(allowed(c), `${c.method} ${c.url}`);
+});
+
+test("store calls and updateItem (SPEC §11.5)", async () => {
+  const COSTCO = { id: 3, name: "Costco", item_count: 0 };
+  const f = fakeFetch(
+    { body: { stores: [COSTCO] } },
+    { status: 201, body: COSTCO },
+    { body: { ...COSTCO, name: "Aldi" } },
+    { status: 204 },
+    { body: { ...ITEM, store: { id: 3, name: "Costco" } } },
+    { body: ITEM },
+  );
+  const api = createApi({ fetch: f });
+  assert.deepEqual(await api.stores(), [COSTCO]);
+  assert.deepEqual(await api.createStore("Costco"), COSTCO);
+  assert.equal((await api.renameStore(3, "Aldi")).name, "Aldi");
+  await api.deleteStore(3);
+  assert.equal((await api.updateItem(42, { store_id: 3 })).store.id, 3);
+  await api.setCategory(42, "Dairy");
+  assert.deepEqual(f.calls.map((c) => [c.method, c.url, c.body ?? null]), [
+    ["GET", "/api/stores", null],
+    ["POST", "/api/stores", '{"name":"Costco"}'],
+    ["PATCH", "/api/stores/3", '{"name":"Aldi"}'],
+    ["DELETE", "/api/stores/3", null],
+    ["PATCH", "/api/items/42", '{"store_id":3}'],
+    ["PATCH", "/api/items/42", '{"category":"Dairy"}'],
+  ]);
+  for (const c of f.calls) assert.ok(allowed(c), `${c.method} ${c.url}`);
+  for (const c of f.calls.filter((c) => c.body)) assert.equal(c.headers["Content-Type"], "application/json");
+});
+
+test("createStore surfaces 409 conflict as an ApiError", async () => {
+  const f = fakeFetch({ status: 409, body: { error: { code: "conflict", message: "A store named 'Costco' already exists." } } });
+  const api = createApi({ fetch: f });
+  await assert.rejects(api.createStore("costco"), (e) => e instanceof ApiError && e.status === 409 && e.code === "conflict");
 });
