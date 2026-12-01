@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 import discord
 
 from grocery_sync import db
-from grocery_sync.categorize import categorize
 
 from grocery_sync.parser import format_line, parse_line
 
@@ -134,15 +133,8 @@ class GroceryBot(discord.Client):
             log.exception("could not react %s to message %s", emoji, message.id)
 
     def _insert(self, item: dict, message_id: int, added_by: str) -> None:
-        db.insert_item(
-            self.conn,
-            name=item["name"],
-            quantity=item["quantity"],
-            size=item["size"],
-            category=categorize(item["name"]),
-            discord_message_id=str(message_id),
-            added_by=added_by,
-        )
+        # Remembered store and category first, then categorize() (§11.4).
+        db.create_item(self.conn, item, discord_message_id=str(message_id), added_by=added_by)
 
     async def _handle_single(self, message: discord.Message, line: str) -> None:
         item = parse_line(line)
