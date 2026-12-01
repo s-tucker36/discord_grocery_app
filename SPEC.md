@@ -1,6 +1,6 @@
 # grocery-sync — Specification
 
-Status: v1 scope final · No code yet
+Status: v1 shipped · v2 (§11, stores and remembered preferences) proposed
 
 A shared grocery list that stays in sync between one Discord channel and a mobile web app. People add items by typing in Discord or in the app. Removing an item in either place removes it in both.
 
@@ -386,6 +386,8 @@ Dockerfile  compose.yaml  .env.example  pyproject.toml
 
 ## 10. Future versions (out of scope for v1)
 
+(Store support and remembered categories are now proposed as v2 in §11.)
+
 v1 ships exactly as specified above. These were considered and deliberately deferred to later versions:
 
 1. **Edits:** editing a single-line message could update its item.
@@ -393,3 +395,138 @@ v1 ships exactly as specified above. These were considered and deliberately defe
 3. **Editing name, quantity and size in the app:** this would require editing the Discord message, which is only possible for messages the bot posted.
 4. **Bought vs. deleted:** v1 deletes items permanently. A later version could keep purchase history or a "recently removed" list.
 5. **Multiple lists or channels:** v1 supports exactly one. A later version could support several.
+
+---
+
+## 11. v2: Stores and remembered preferences
+
+Status: proposed. This builds on v1, and everything in §1–9 still applies except where this section says otherwise.
+
+Goal: at the shop, show only what to buy *there*. Without anyone having to think about it, an item someone usually buys at Costco should land under Costco the next time it's added.
+
+### 11.1 Decisions
+
+| Question | Decision |
+|---|---|
+| Where is a store set? | **In the app only.** Discord syntax is unchanged, and bot posts don't mention stores. |
+| Stores per item | **At most one.** No store means "Any store". |
+| Store list | **Shared and managed in the app** (add, rename, delete). Sorted alphabetically, with "Any store" last. |
+| What's remembered | Per item name: the **store** and the **category** someone last chose for it, by hand. |
+
+### 11.2 Data
+
+Changes from §2, applied by a migration (§11.6):
+
+```sql
+CREATE TABLE IF NOT EXISTS stores (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE COLLATE NOCASE CHECK (length(name) BETWEEN 1 AND 40),
+    created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+ALTER TABLE items ADD COLUMN store_id INTEGER NULL REFERENCES stores(id) ON DELETE SET NULL;
+
+-- What someone last chose for an item name. Either column may be NULL ("not remembered").
+CREATE TABLE IF NOT EXISTS item_preferences (
+    name_key    TEXT    PRIMARY KEY,            -- see §11.3
+    store_id    INTEGER NULL REFERENCES stores(id) ON DELETE SET NULL,
+    category    TEXT    NULL,
+    updated_by  TEXT    NOT NULL,
+    updated_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+```
+
+- **Deleting a store** sets `store_id` to NULL on its items and its preferences, through the foreign keys. `PRAGMA foreign_keys=ON` is already set on every connection (§2).
+- **Store names are case-insensitively unique**, so "costco" and "Costco" are the same store. The name is stored as first typed and can be renamed.
+
+### 11.3 Name key
+
+Remembered choices are looked up by a key made from the item's **name** (§3.1). Quantity and size aren't part of it, so `2 milk 1 gal` and `milk` share a key.
+
+```text
+name_key(name)
+  lowercase, trim, collapse whitespace
+  drop one trailing "s" from the last word, unless it ends in "ss"
+```
+
+| Name | Key |
+|---|---|
+| `Bananas`, `banana` | `banana` |
+| `Paper Towels` | `paper towel` |
+| `Glass` | `glass` |
+| `2% Milk` | `2% milk` |
+
+This is deliberately simple. Some plurals still don't match (`tomatoes` → `tomatoe`, but `tomato` → `tomato`), and that's accepted for v2.
+
+### 11.4 Behavior
+
+**Creating an item** (bot §4.3, startup check §4.7, API §5.4), in place of the v1 `categorize(name)` step:
+
+```text
+pref = item_preferences[name_key(name)]
+category = pref.category  ?? categorize(name)
+store_id = pref.store_id  ?? NULL
+```
+
+**Remembering:** a `PATCH` from the app that sets `store_id` and/or `category` also upserts that item's `item_preferences` row, setting only the fields in the request, plus `updated_by` (the requester's name, §5.2). Choices applied automatically from memory are not saved back to memory.
+
+**Undo** (§6) re-adds the item through `POST /api/items`, then `PATCH`es the old store and category back if they differ. Remembered choices usually make that PATCH unnecessary.
+
+### 11.5 API
+
+Changes from §5.3:
+
+**Item** gains `store`:
+
+```json
+{ "id": 42, "name": "2% milk", "…": "…", "store": { "id": 3, "name": "Costco" } }
+```
+
+`store` is `null` for "Any store".
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/stores` | — | **200** `{"stores":[{"id":3,"name":"Costco","item_count":4}, …]}` (alphabetical) | — |
+| `POST /api/stores` | `{"name": "Aldi"}` | **201** Store | 415, 422 (empty or too long), **409** `conflict` (name exists) |
+| `PATCH /api/stores/{id}` | `{"name": "ALDI"}` | **200** Store | 404, 409, 415, 422 |
+| `DELETE /api/stores/{id}` | — | **204** (items and preferences fall back to Any store) | 404 |
+| `PATCH /api/items/{id}` | `{"category": "Dairy"}` and/or `{"store_id": 3}` / `{"store_id": null}` | **200** Item | 404, 415, 422 (unknown category or store, or empty body) |
+
+- The new error code `conflict` is added to §5.1.
+- `GET /api/items`'s ETag covers the `store` field, so the app notices store changes and renames when it polls.
+
+### 11.6 Migration
+
+Both processes run the schema step at startup (§2), possibly at the same moment:
+
+```text
+BEGIN IMMEDIATE                 -- one process migrates, the other waits (busy_timeout)
+if PRAGMA user_version < 2
+  create stores, item_preferences
+  ALTER TABLE items ADD COLUMN store_id (only if the column is missing)
+  PRAGMA user_version = 2
+COMMIT
+```
+
+Existing items get store "Any store". Nothing is pre-filled in memory.
+
+### 11.7 Web app
+
+Changes from §6:
+
+- **View toggle** at the top: **By store** (the default once at least one store exists) or **By aisle** (v1's category view).
+  - By store: a section per store, then "Any store", each grouped by category inside.
+  - The chosen view is remembered per device (`localStorage`).
+- **Store filter.** In the By store view, tapping a store's heading shows only that store and "Any store". This is the view you use at the shop.
+- **Item menu** (long-press or ⋯) gets a **Store** picker next to Category, listing existing stores, "Any store", and "+ New store…".
+- **Manage stores** from a settings sheet: add, rename, delete (with a confirmation that names the number of items affected).
+- **Item rows** show a small store label in the By aisle view.
+
+### 11.8 Acceptance criteria
+
+1. Setting an item's store in the app moves it under that store for everyone within 5 s.
+2. Deleting `bananas` and adding `Banana` again, in the app or in Discord, puts it back under the same store and category without any action.
+3. Moving `Gloves` to Household means the next `gloves` is created in Household. A different item still gets `categorize()`'s answer.
+4. Deleting a store moves its items to Any store, and their names no longer remember that store.
+5. The migration upgrades a v1 database in place, keeping all items. Starting the bot and the API together on a v1 database migrates exactly once.
+6. Discord messages, bot posts and every v1 acceptance criterion behave exactly as before.
