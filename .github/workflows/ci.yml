@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to the same PR cancels the run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python tests (incl. end-to-end and Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+
+      - name: Install
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -e '.[test]'
+
+      # compose.yaml reads .env; the example's empty values are enough to
+      # validate the file. Docker is preinstalled on ubuntu-latest, so
+      # tests/test_docker.py builds and runs the image here instead of skipping.
+      - name: Placeholder .env for the compose check
+        run: cp .env.example .env
+
+      - name: Test
+        run: .venv/bin/python -m pytest -ra
+
+  web:
+    name: Web tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Test
+        run: npm test
