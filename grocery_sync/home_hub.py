@@ -53,6 +53,7 @@ async def _heartbeat(endpoint: str, token: str, app_url: str) -> None:
                     log.error("Home-Hub registration rejected (HTTP %d): %s", *rejection)
                     rejections_logged.add(rejection)
                 registered = False
+                outage_logged = False
             else:
                 response.raise_for_status()
                 seconds = response.json()["renew_every"]

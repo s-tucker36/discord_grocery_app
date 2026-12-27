@@ -62,6 +62,8 @@ async def test_retries_and_renews_full_registration(monkeypatch, caplog):
         httpx.ConnectError(f"cannot connect with {TOKEN}"),
         httpx.ReadTimeout("hub timed out"),
         httpx.Response(503, json={"error": {"code": "registration_disabled", "message": "Disabled"}}),
+        httpx.Response(422, json={"error": {"code": "invalid_app", "message": "Invalid health_url"}}),
+        httpx.ConnectError("hub unreachable again"),
         success(),
         httpx.Response(200, text="invalid reply"),
         success(),
@@ -78,7 +80,7 @@ async def test_retries_and_renews_full_registration(monkeypatch, caplog):
 
     async def record_sleep(delay):
         delays.append(delay)
-        if len(delays) == 6:
+        if len(delays) == 8:
             finished.set()
             await asyncio.Event().wait()
         await asyncio.sleep(0)
@@ -89,8 +91,8 @@ async def test_retries_and_renews_full_registration(monkeypatch, caplog):
     async with app.router.lifespan_context(app):
         await asyncio.wait_for(finished.wait(), timeout=1)
 
-    assert delays == [30, 30, 30, 17, 17, 17]
-    assert len(requests) == 7
+    assert delays == [30, 30, 30, 30, 30, 17, 17, 17]
+    assert len(requests) == 9
     for request in requests[:-1]:
         assert (request.method, str(request.url)) == ("POST", ENDPOINT)
         assert request.headers["authorization"] == f"Bearer {TOKEN}"
@@ -110,7 +112,7 @@ async def test_retries_and_renews_full_registration(monkeypatch, caplog):
     assert delete.headers["authorization"] == f"Bearer {TOKEN}"
     assert delete.extensions["timeout"]["read"] == 2
     assert [r.levelno for r in caplog.records if r.name == HUB_LOG] == [
-        logging.WARNING, logging.INFO, logging.WARNING, logging.INFO,
+        logging.WARNING, logging.ERROR, logging.WARNING, logging.INFO, logging.WARNING, logging.INFO,
     ]
     assert TOKEN not in caplog.text
 

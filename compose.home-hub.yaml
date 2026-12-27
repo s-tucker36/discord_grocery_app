@@ -1,8 +1,9 @@
 # Optional: register Groceries with Home-Hub (SPEC.md §7).
 # Start Home-Hub first so its external home-hub network exists.
 #
-# Append :compose.home-hub.yaml to COMPOSE_FILE in .env, keeping any
-# existing overlays. Set HOME_HUB_URL, HOME_HUB_TOKEN and HOME_HUB_APP_URL.
+# If COMPOSE_FILE is unset in .env, set it to compose.yaml:compose.home-hub.yaml.
+# Otherwise append :compose.home-hub.yaml to keep any existing overlays.
+# Set HOME_HUB_URL, HOME_HUB_TOKEN and HOME_HUB_APP_URL.
 services:
   api:
     networks:

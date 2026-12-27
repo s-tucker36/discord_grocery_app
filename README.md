@@ -88,7 +88,7 @@ docker compose exec api python -c "import sqlite3; sqlite3.connect('/data/grocer
 
 ## Show it on Home-Hub
 
-1. Start Home-Hub so its Docker network exists. Append `:compose.home-hub.yaml` to `COMPOSE_FILE` in `.env`. For example, with the Tailscale sidecar, use `COMPOSE_FILE=compose.yaml:compose.tailscale.yaml:compose.home-hub.yaml`.
+1. Start Home-Hub so its Docker network exists. Set `COMPOSE_FILE=compose.yaml:compose.home-hub.yaml` in `.env` if it is unset. If it is already set, append `:compose.home-hub.yaml`. With the Tailscale sidecar, the result is `COMPOSE_FILE=compose.yaml:compose.tailscale.yaml:compose.home-hub.yaml`.
 2. Set `HOME_HUB_URL=http://home-hub:8000`, set `HOME_HUB_TOKEN` to Home-Hub's `REGISTRATION_TOKEN`, and set `HOME_HUB_APP_URL` to the grocery app's tailnet HTTPS address, such as `https://groceries.saanen-fort.ts.net/`.
 3. Run `docker compose up -d`. Home-Hub shows the Groceries tile while the API renews its registration and the viewer's device can reach the app.
 
