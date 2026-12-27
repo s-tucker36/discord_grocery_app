@@ -93,3 +93,16 @@ def test_tailscale_sidecar_overlay_is_valid():
     assert handler["Handlers"]["/"]["Proxy"] == "http://api:8000"
     # The overlay must not change how the API is exposed on the host.
     assert out["services"]["api"]["ports"][0]["host_ip"] == "127.0.0.1"
+
+
+@pytest.mark.parametrize("overlays", [[], ["compose.tailscale.yaml"]])
+def test_home_hub_overlay_joins_only_api_to_external_network(overlays):
+    if not (ROOT / ".env").exists():
+        pytest.skip("no .env yet: compose's env_file can't be resolved")
+    files = ["compose.yaml", *overlays, "compose.home-hub.yaml"]
+    args = [arg for name in files for arg in ("-f", str(ROOT / name))]
+    out = json.loads(docker("compose", *args, "config", "--format", "json").stdout)
+    assert set(out["services"]["api"]["networks"]) == {"default", "home-hub"}
+    assert set(out["services"]["bot"]["networks"]) == {"default"}
+    assert out["networks"]["home-hub"]["external"] is True
+    assert out["networks"]["home-hub"]["name"] == "home-hub"

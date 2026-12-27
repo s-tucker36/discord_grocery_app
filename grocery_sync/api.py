@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from grocery_sync import categorize as categorize_mod
-from grocery_sync import db, discord_rest, parser
+from grocery_sync import db, discord_rest, home_hub, parser
 
 log = logging.getLogger("grocery_sync.api")
 
@@ -197,7 +197,8 @@ async def lifespan(app: FastAPI):
         db.init_schema(conn)
     finally:
         conn.close()
-    yield
+    async with home_hub.registration():
+        yield
 
 
 app = FastAPI(title="grocery-sync", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

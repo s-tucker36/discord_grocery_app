@@ -341,9 +341,13 @@ If step 3 fails after step 2 succeeded, delete the Discord message just posted, 
 | `IGNORE_OTHER_BOTS` | bot | Default `true` |
 | `RECONCILE_MAX_MESSAGES` | bot | Default `1000` |
 | `LOG_LEVEL` | bot, api | Default `INFO` |
+| `HOME_HUB_URL` | api | Home-Hub base URL, for example `http://home-hub:8000` |
+| `HOME_HUB_TOKEN` | api | Home-Hub's `REGISTRATION_TOKEN` |
+| `HOME_HUB_APP_URL` | api | Groceries HTTPS URL reachable from the viewer's tailnet device |
 
 - **Network access:** Tailscale runs on the host, not in Compose. A one-time setup step is `tailscale serve --bg --https=443 http://127.0.0.1:8000` (§5.2). The README will document this together with `docker compose up -d`.
 - **Optional sidecar:** `compose.tailscale.yaml` adds a `tailscale` service that joins the tailnet as its own machine (`TS_HOSTNAME`, default `groceries`) and runs Tailscale Serve inside the container, proxying to `api:8000`. This gives the app its own address, `https://groceries.<tailnet>.ts.net`, without installing Tailscale on the host. The identity headers in §5.2 work the same way. It's enabled with `COMPOSE_FILE=compose.yaml:compose.tailscale.yaml` in `.env`. The API's `127.0.0.1:8000` host port is unchanged.
+- **Optional Home-Hub tile:** Append `:compose.home-hub.yaml` to `COMPOSE_FILE` in `.env` to join the API to Home-Hub's external `home-hub` network alongside the default network. Start Home-Hub first so the network exists. With all three `HOME_HUB_*` variables set, the API registers and renews the tile using its tailnet `/api/health` URL, then deregisters on clean shutdown.
 - **Backup:** copy `/data/grocery.db` using `sqlite3 .backup`, which is safe while the app is running.
 
 ---
