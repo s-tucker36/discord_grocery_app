@@ -1,0 +1,17 @@
+# Optional Home-Hub registration on the same Docker host.
+# Start Home-Hub first so the external home-hub network exists.
+# In .env, set COMPOSE_FILE=compose.yaml:compose.hub.yaml or append
+# :compose.hub.yaml to your existing COMPOSE_FILE.
+services:
+  api:
+    environment:
+      HUB_URL: http://home-hub:8000
+      HUB_REGISTRATION_TOKEN: ${HUB_REGISTRATION_TOKEN:-}
+    networks:
+      default:
+      home-hub:
+        aliases: [groceries-api]
+
+networks:
+  home-hub:
+    external: true

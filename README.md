@@ -86,6 +86,14 @@ The app is then at `https://<host>.<tailnet>.ts.net`. Open it on your phone and 
 docker compose exec api python -c "import sqlite3; sqlite3.connect('/data/grocery.db').backup(sqlite3.connect('/data/backup.db'))"
 ```
 
+## Show Groceries on Home-Hub
+
+1. In the grocery app's `.env`, set `HUB_REGISTRATION_TOKEN` to Home-Hub's `REGISTRATION_TOKEN`. Set `HUB_APP_URL` to the app's HTTPS address as seen by a phone on the tailnet, such as `https://groceries.<tailnet>.ts.net/`.
+2. For a hub on the same Docker host, start Home-Hub first and uncomment `COMPOSE_FILE=compose.yaml:compose.hub.yaml`. If you already use the Tailscale sidecar, use `COMPOSE_FILE=compose.yaml:compose.tailscale.yaml:compose.hub.yaml`. For a hub on another host, set `HUB_URL` to its tailnet HTTPS address and leave out `compose.hub.yaml`.
+3. Run `docker compose up -d`. Keep the API at one Uvicorn worker.
+
+Confirm that `curl -s https://home.saanen-fort.ts.net/api/apps` lists `groceries` and that `docker compose logs api` contains `Registered groceries with the home hub`. The tile appears while the API renews its registration and the viewer's device can reach the app.
+
 ## Development
 
 ```sh
