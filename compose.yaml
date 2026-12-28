@@ -6,6 +6,10 @@ services:
     build: .
     image: grocery-sync:latest
     command: ["python", "-m", "grocery_sync.bot"]
+    # A small init process runs as PID 1 and passes stop signals on. Without it the
+    # bot is PID 1, which ignores SIGTERM, so `docker compose stop` waited 10 s and
+    # then killed it. (uvicorn handles SIGTERM itself, so the api doesn't need this.)
+    init: true
     env_file: .env
     volumes:
       - grocery-data:/data

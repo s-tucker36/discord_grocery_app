@@ -47,6 +47,8 @@ def test_compose_file_is_valid():
     out = json.loads(docker("compose", "-f", str(ROOT / "compose.yaml"), "config", "--format", "json").stdout)
     assert out["services"]["api"]["ports"][0]["host_ip"] == "127.0.0.1"
     assert out["services"]["bot"]["command"] == ["python", "-m", "grocery_sync.bot"]
+    # Stop signals reach the bot, so stops are clean instead of a SIGKILL after 10 s.
+    assert out["services"]["bot"]["init"] is True
 
 
 def test_both_entry_points_import(image):
