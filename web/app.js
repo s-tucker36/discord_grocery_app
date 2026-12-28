@@ -719,6 +719,17 @@ async function loadIdentity() {
   updateIdentity();
 }
 
+async function loadHomeHubLink() {
+  try {
+    const url = await api.homeHubUrl();
+    if (!url) return;
+    $("home-hub-link").href = url;
+    $("home-hub-nav").hidden = false;
+  } catch {
+    /* Keep the optional link hidden while offline. */
+  }
+}
+
 async function loadCategories() {
   try {
     const categories = await api.categories();
@@ -760,6 +771,7 @@ if ("serviceWorker" in navigator) {
 
 render();
 loadIdentity();
+loadHomeHubLink();
 loadCategories();
 loadStores();
 poller.start();

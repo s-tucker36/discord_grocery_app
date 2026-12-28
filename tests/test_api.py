@@ -172,6 +172,24 @@ def test_health_degraded(client, fake_db):
     assert r.json() == {"status": "degraded", "db": "error"}
 
 
+def test_home_hub_link_uses_public_url(client, monkeypatch):
+    monkeypatch.setenv("HUB_URL", " https://home.example.ts.net ")
+    monkeypatch.setenv("HUB_REGISTRATION_TOKEN", "private-registration-token")
+    assert client.get("/api/home-hub").json() == {"url": "https://home.example.ts.net/"}
+
+
+@pytest.mark.parametrize("url", [None, "http://home-hub:8000", "https://", "javascript:alert(1)",
+                                "https://user:secret@home.example.ts.net",
+                                "https://home.example.ts.net/?token=secret",
+                                "https://home.example.ts.net/#secret"])
+def test_home_hub_link_hides_unusable_urls(client, monkeypatch, url):
+    if url is None:
+        monkeypatch.delenv("HUB_URL", raising=False)
+    else:
+        monkeypatch.setenv("HUB_URL", url)
+    assert client.get("/api/home-hub").json() == {"url": None}
+
+
 def test_categories(client):
     r = client.get("/api/categories")
     assert r.status_code == 200

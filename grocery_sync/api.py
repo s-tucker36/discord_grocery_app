@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from grocery_sync import categorize as categorize_mod
@@ -314,6 +314,20 @@ def health() -> JSONResponse:
 def me(request: Request) -> dict[str, str]:
     name, source = requester(request)
     return {"name": name, "source": source}
+
+
+@app.get("/api/home-hub")
+def home_hub_link() -> dict[str, str | None]:
+    """Return the browser's Home-Hub destination from server configuration."""
+    try:
+        url = HttpUrl(os.environ.get("HUB_URL", "").strip())
+    except ValidationError:
+        return {"url": None}
+    if url.scheme != "https" or any(part is not None for part in (
+        url.username, url.password, url.query, url.fragment,
+    )):
+        return {"url": None}
+    return {"url": str(url)}
 
 
 @app.get("/api/categories")

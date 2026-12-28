@@ -37,6 +37,15 @@ test("me() and categories()", async () => {
   assert.deepEqual(f.calls.map((c) => [c.method, c.url]), [["GET", "/api/me"], ["GET", "/api/categories"]]);
 });
 
+test("homeHubUrl reads the optional Home-Hub link", async () => {
+  const url = "https://home.example.ts.net/";
+  const f = fakeFetch({ body: { url } }, { body: { url: null } });
+  const api = createApi({ fetch: f });
+  assert.equal(await api.homeHubUrl(), url);
+  assert.equal(await api.homeHubUrl(), null);
+  assert.ok(f.calls.every((call) => call.method === "GET" && call.url === "/api/home-hub"));
+});
+
 test("listItems sends If-None-Match after the first load and handles 304", async () => {
   const f = fakeFetch(
     { body: { items: [ITEM] }, headers: { ETag: '"abc"' } },

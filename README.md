@@ -92,6 +92,8 @@ docker compose exec api python -c "import sqlite3; sqlite3.connect('/data/grocer
 2. In the grocery app's `.env`, set `HUB_URL=https://home.saanen-fort.ts.net` (or your hub's tailnet HTTPS address). Set `HUB_REGISTRATION_TOKEN` to Home-Hub's `REGISTRATION_TOKEN` and `HUB_APP_URL` to the grocery app's tailnet HTTPS address, such as `https://groceries.saanen-fort.ts.net/`. Keep your existing `COMPOSE_FILE` setting.
 3. Run `docker compose up -d --build` to rebuild the image and apply the settings. Keep the API at one Uvicorn worker.
 
+The grocery app shows **Back to Home-Hub** in its header when `HUB_URL` is an HTTPS address.
+
 Confirm that `curl -fsS https://home.saanen-fort.ts.net/api/apps` lists `groceries` and that `docker compose logs api` contains `Registered groceries with the home hub`. The tile appears while the API renews its registration and the viewer's device can reach the app.
 
 ## Development
