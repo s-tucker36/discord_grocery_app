@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from email.header import decode_header, make_header
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -27,6 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from grocery_sync import categorize as categorize_mod
 from grocery_sync import db, discord_rest, parser
+from grocery_sync.hub_register import HubRegistration
 
 log = logging.getLogger("grocery_sync.api")
 
@@ -197,7 +199,41 @@ async def lifespan(app: FastAPI):
         db.init_schema(conn)
     finally:
         conn.close()
-    yield
+
+    if not (os.environ.get("HUB_URL") or os.environ.get("HUB_REGISTRATION_TOKEN")):
+        yield
+        return
+
+    app_url = os.environ.get("HUB_APP_URL", "").strip()
+    if not app_url:
+        log.info("HUB_APP_URL is unset. Skipping Home-Hub registration.")
+        yield
+        return
+
+    try:
+        public_url = urlsplit(app_url)
+        valid_url = public_url.scheme == "https" and public_url.hostname and not (
+            public_url.username or public_url.query or public_url.fragment
+        )
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        log.warning("HUB_APP_URL must be a public HTTPS base URL. Skipping Home-Hub registration.")
+        yield
+        return
+
+    app_url = app_url.rstrip("/") + "/"
+    logging.getLogger("hub_register").setLevel(level)
+    async with HubRegistration({
+        "id": "groceries",
+        "name": "Groceries",
+        "description": "Shared grocery list, synced with Discord",
+        "url": app_url,
+        "health_url": f"{app_url}api/health",
+        "icon": "🛒",
+        "color": "#2f7d4f",
+    }):
+        yield
 
 
 app = FastAPI(title="grocery-sync", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
