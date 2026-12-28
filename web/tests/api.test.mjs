@@ -21,6 +21,7 @@ const ITEM = { id: 42, name: "2% milk", quantity: 2, size: "1 gal", category: "D
 // Only the endpoints in SPEC §5.2/§5.3 and §11.5.
 const ALLOWED = [
   ["GET", /^\/api\/me$/], ["GET", /^\/api\/health$/], ["GET", /^\/api\/categories$/],
+  ["GET", /^\/api\/home-hub$/],
   ["GET", /^\/api\/items$/], ["GET", /^\/api\/items\/\d+$/], ["POST", /^\/api\/items$/],
   ["PATCH", /^\/api\/items\/\d+$/], ["DELETE", /^\/api\/items\/\d+$/],
   // SPEC §11.5
@@ -143,12 +144,12 @@ test("fetch failure becomes NetworkError", async () => {
 
 test("every request targets an endpoint from SPEC §5", async () => {
   const f = fakeFetch(
-    { body: { name: "a", source: "default" } }, { body: { categories: [] } },
+    { body: { name: "a", source: "default" } }, { body: { url: null } }, { body: { categories: [] } },
     { body: { items: [] }, headers: { ETag: "e" } }, { status: 201, body: { items: [], skipped: [] } },
     { body: ITEM }, { status: 204 },
   );
   const api = createApi({ fetch: f });
-  await api.me(); await api.categories(); await api.listItems();
+  await api.me(); await api.homeHubUrl(); await api.categories(); await api.listItems();
   await api.addItems("milk"); await api.setCategory(7, "Dairy"); await api.deleteItem(7);
   for (const c of f.calls) assert.ok(allowed(c), `${c.method} ${c.url}`);
 });
