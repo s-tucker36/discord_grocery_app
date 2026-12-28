@@ -230,8 +230,8 @@ async def lifespan(app: FastAPI):
         "description": "Shared grocery list, synced with Discord",
         "url": app_url,
         "health_url": f"{app_url}api/health",
-        "icon": "🛒",
-        "color": "#2f7d4f",
+        "icon": "🧺",
+        "color": "#8955ec",
     }):
         yield
 

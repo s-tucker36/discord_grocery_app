@@ -50,8 +50,8 @@ def test_lifespan_registers_and_removes_groceries(monkeypatch):
                         "description": "Shared grocery list, synced with Discord",
                         "url": "https://groceries.example.ts.net/",
                         "health_url": "https://groceries.example.ts.net/api/health",
-                        "icon": "🛒",
-                        "color": "#2f7d4f",
+                        "icon": "🧺",
+                        "color": "#8955ec",
                     },
                 )
                 assert client.get("/api/health").status_code == 200
