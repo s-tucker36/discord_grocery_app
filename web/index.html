@@ -5,25 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Grocery Sync</title>
   <meta name="description" content="Shared grocery list, synced with Discord.">
-  <meta name="theme-color" content="#2f7d4f" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#14231a" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f4fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#08080c" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="icon" href="icons/basket-favicon.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <header class="top">
+  <header class="masthead">
+    <div class="brand">
+      <img src="icons/icon-192.png" width="48" height="48" alt="">
+      <h1>Groceries</h1>
+    </div>
     <nav id="home-hub-nav" class="home-hub-nav" aria-label="Home-Hub" hidden>
-      <a id="home-hub-link">Back to Home-Hub</a>
+      <a id="home-hub-link"><span aria-hidden="true">←</span> Home Hub</a>
     </nav>
+  </header>
+  <div class="top">
     <form id="add-form" class="add" autocomplete="off">
       <label for="add-text" class="visually-hidden">Add items</label>
       <textarea id="add-text" rows="1" maxlength="2000" enterkeyhint="send"
-        placeholder="Add items… (e.g. 2 milk 1 gal)"></textarea>
-      <button type="submit" id="add-button" class="add-button" aria-label="Add">+</button>
+        placeholder="Add grocery items…"></textarea>
+      <button type="submit" id="add-button" class="add-button" aria-label="Add items"><span aria-hidden="true">+</span> Add</button>
     </form>
     <div class="toolbar">
       <div class="segmented" role="group" aria-label="View">
@@ -37,7 +43,7 @@
       <button type="button" id="filter-clear">Show all</button>
     </div>
     <div id="offline-banner" class="banner" role="status" hidden>Offline — showing the last list loaded. Changes are disabled.</div>
-  </header>
+  </div>
 
   <main id="list" class="list" aria-live="polite">
     <p id="empty" class="empty" hidden>The list is empty. Add something above or in Discord.</p>
