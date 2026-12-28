@@ -287,7 +287,7 @@ function toast(message, { error = false, action, duration = error ? 6000 : 4000 
     });
     el.append(btn);
   }
-  els.toasts.append(el);
+  els.toasts.prepend(el);
   timer = setTimeout(dismiss, duration);
   return dismiss;
 }
