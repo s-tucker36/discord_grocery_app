@@ -329,6 +329,7 @@ async function refresh() {
   try {
     const result = await api.listItems();
     if (state.offline) setOffline(false);
+    loadHomeHubLink();
     if (result.changed) {
       setItems(result.items);
       loadStores(); // someone may have added, renamed or removed a store
@@ -719,6 +720,22 @@ async function loadIdentity() {
   updateIdentity();
 }
 
+let homeHubLinkRequested = false;
+
+async function loadHomeHubLink() {
+  if (homeHubLinkRequested) return;
+  homeHubLinkRequested = true;
+  try {
+    const url = await api.homeHubUrl();
+    if (!url) return;
+    $("home-hub-link").href = url;
+    $("home-hub-nav").hidden = false;
+  } catch {
+    // Retry after the next successful grocery refresh.
+    homeHubLinkRequested = false;
+  }
+}
+
 async function loadCategories() {
   try {
     const categories = await api.categories();
@@ -760,6 +777,7 @@ if ("serviceWorker" in navigator) {
 
 render();
 loadIdentity();
+loadHomeHubLink();
 loadCategories();
 loadStores();
 poller.start();

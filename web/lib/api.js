@@ -68,6 +68,12 @@ export function createApi({ fetch: fetchImpl = globalThis.fetch.bind(globalThis)
       return readJson(res);
     },
 
+    async homeHubUrl() {
+      const res = await request("GET", "/home-hub");
+      if (!res.ok) await fail(res);
+      return (await readJson(res))?.url ?? null;
+    },
+
     async categories() {
       const res = await request("GET", "/categories");
       if (!res.ok) await fail(res);

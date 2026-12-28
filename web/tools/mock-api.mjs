@@ -69,6 +69,7 @@ createServer(async (req, res) => {
       if ((req.method === "POST" || req.method === "PATCH") && req.headers["content-type"] !== "application/json")
         return send(415, err("unsupported_media_type", "Use application/json."));
       if (req.method === "GET" && p === "/me") return send(200, who(req));
+      if (req.method === "GET" && p === "/home-hub") return send(200, { url: null });
       if (req.method === "GET" && p === "/health") return send(200, { status: "ok", db: "ok" });
       if (req.method === "GET" && p === "/categories") return send(200, { categories: CATEGORIES });
       if (req.method === "GET" && p === "/items") {

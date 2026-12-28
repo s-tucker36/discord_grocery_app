@@ -269,6 +269,7 @@ The app has **no login of its own**. Tailscale controls who can reach it.
 
 | Method & path | Request | Response |
 |---|---|---|
+| `GET /api/home-hub` | — | **200** `{"url": "https://home.example.ts.net/"}` from `HUB_URL`, or `{"url": null}` when no HTTPS link is configured |
 | `GET /api/me` | — | **200** `{"name": "Sam", "source": "tailscale"}` (`source`: `tailscale` \| `header` \| `default`) |
 
 ### 5.3 Endpoints
